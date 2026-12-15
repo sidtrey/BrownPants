@@ -2,7 +2,11 @@
 
 # BrownPants guides
 
-Start with [your first flowchart](charts.md) to turn Markdown into a PNG and editable diagram, or try [your first investigation](first-investigation.md). You’ll follow a missing order from a literal search to two call paths, then run the checks yourself. Everything you need is in the sample project.
+## Use Spec Kit in an existing codebase
+
+[Install the extension](../integrations/speckit/README.md#install-in-an-existing-spec-kit-project) and follow the [BrownPants + Spec Kit field guide](brownpants-speckit-field-guide.md). Start with a request to retry failed orders, trace existing behavior, then turn what you find into acceptance criteria, tasks and checks.
+
+To explore without installing an extension, [follow two import paths](first-investigation.md) in the sample project or [render a flowchart](charts.md) for design review.
 
 ## Choose a task
 

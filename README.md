@@ -1,30 +1,68 @@
 # BrownPants
 
-**Turn Markdown, C# and Visual Basic into flowcharts you can edit.**
+**Brownfield development for [GitHub Spec Kit](https://github.com/github/spec-kit).**
 
-BrownPants is a local code analysis CLI with a built-in **managed .NET flowchart engine**. Sketch a workflow in Markdown, trace callers with Roslyn, or see the branches inside a method. Each chart comes with a PNG for sharing and a `.drawio` file for editing in diagrams.net.
+BrownPants brings the code you already have into the spec you’re about to write. Its local CLI maps projects, callers and tests. Its Spec Kit extension refreshes that evidence as your agent writes the spec, plans changes, creates tasks and checks the implementation against the original acceptance criteria.
 
-[Quick start](#quick-start) · [Chart gallery](docs/charts.md#gallery) · [Themes](docs/chart-themes.md) · [Guides](docs/README.md) · [Apache 2.0](LICENSE)
+[Install for Spec Kit](integrations/speckit/README.md#install-in-an-existing-spec-kit-project) · [Quick start](#quick-start) · [Field guide](docs/brownpants-speckit-field-guide.md) · [Flowcharts](#flowcharts-for-design-and-review) · [Guides](docs/README.md) · [Apache 2.0](LICENSE)
+
+## What changes when Spec Kit can see your existing system?
+
+Suppose the request is **“Retry failed order imports.”** Your team knows about the batch importer. A second importer converts rows and forwards them to the same save method. Should both retry? What happens to orders that already succeeded?
+
+[![Two paths reach the same save method. ImportBatch calls it directly and ImportMapped calls it through SaveMapped.](docs/import-paths.svg)](docs/first-investigation.md)
+
+Here’s how that discovery could change a Spec Kit feature in the [sample project](examples/brownfield-bug-lab/managed).
+
+| Spec Kit step | What the team does with BrownPants evidence |
+| --- | --- |
+| Specify and clarify | Review [both import paths](examples/brownfield-bug-lab/managed/Workflows/OrderImportWorkflow.cs#L14-L17). Decide whether retries apply to both and how to prevent duplicate saves. |
+| Plan and create tasks | Trace the [shared save overload](examples/brownfield-bug-lab/managed/Persistence/OrderRepository.cs#L13-L22). Name the affected files and add a partial-failure case for each path. |
+| Implement and review | Check the original acceptance criteria, run the regression tests and record which checks passed. Flag any criterion that still lacks evidence. |
+
+A proposed acceptance criterion might read **“If the second order fails, retry it once. The first order must appear exactly once in storage.”** Your team chooses that policy. BrownPants helps identify where to check it.
+
+## How the extension works
+
+The [extension](integrations/speckit/README.md) registers hooks **before nine Spec Kit commands and after implementation**. Each refresh asks the agent to inspect the current repository, verify relevant files and apply the findings to the step at hand. An optional bug hook finds source and test locations from clues in a pasted report.
+
+The [review workbench](docs/screenshots/workbench-feature-review.png) brings stories, acceptance criteria, tasks and recorded checks together in local HTML. You can see which checks still need evidence before signing off.
+
+## Quick start
+
+**Already using Spec Kit?** [Install BrownPants in your existing project](integrations/speckit/README.md#install-in-an-existing-spec-kit-project), then use your usual Spec Kit commands. [Follow a feature from request to review](docs/brownpants-speckit-field-guide.md#a-worked-brownfield-example).
+
+**Want to try the analysis first?** With Git and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), run the same initial inspection the extension requests. This works without an agent or a Spec Kit installation.
+
+```sh
+git clone https://github.com/sidtrey/BrownPants.git
+cd BrownPants
+dotnet run --project src/BrownPants.Cli -- inspect . --format markdown --limit 10
+```
+
+Look for the Spec Kit artifacts in the report. Then [trace the two import paths](#what-breaks-if-you-change-the-save-method) or [run the sample checks](docs/first-investigation.md).
+
+## Flowcharts for design and review
+
+Use Markdown to show a proposed workflow in a spec, or generate a graph from C# or Visual Basic to explain the current implementation. Both produce a PNG for review and an editable diagrams.net file.
 
 [![An order enters the Valid decision. Yes leads to Accepted and no leads to On hold.](docs/flows/order-routing.png)](docs/flows/order-routing.md)
 
 [Markdown source](docs/flows/order-routing.md) · [Full-size PNG](docs/flows/order-routing.png) · [Editable diagram](docs/flows/order-routing.drawio) · [Midnight palette](docs/themes/midnight.json)
 
-BrownPants handles layout, connector routing, drawing and PNG encoding in C#. Rendering runs offline without a browser, Node.js, Graphviz or a chart service.
+The built-in **managed .NET flowchart engine** handles layout, connector routing, drawing and PNG encoding in C#. Rendering runs offline without a browser, Node.js, Graphviz or a chart service.
 
-## Quick start
-
-Use the **source checkout** for flowcharts. The [0.3.0 release](https://github.com/sidtrey/BrownPants/releases/tag/v0.3.0) predates the engine. With Git and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), run these commands to reproduce the image above.
+Run this from the source checkout to recreate the order chart. The [0.3.0 release](https://github.com/sidtrey/BrownPants/releases/tag/v0.3.0) predates the engine.
 
 ```sh
-git clone https://github.com/sidtrey/BrownPants.git
-cd BrownPants
 dotnet run --project src/BrownPants.Cli -- diagram . docs/flows/order-routing.md --direction left-to-right --theme-file docs/themes/midnight.json --output TestResults/orders.png
 ```
 
 Open `TestResults/orders.png` or import `TestResults/orders.drawio` into diagrams.net. Try changing `"On hold"` in [the source](docs/flows/order-routing.md), then rerun the last command with `--overwrite`.
 
-## From C# to a flowchart
+[Chart gallery](docs/charts.md#gallery) · [Custom themes](docs/chart-themes.md)
+
+### From C# to a flowchart
 
 What does a `foreach` loop look like to the compiler? Here’s the [batch save method](examples/brownfield-bug-lab/managed/Persistence/OrderRepository.cs#L13-L17) from the included sample.
 
