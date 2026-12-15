@@ -2,17 +2,51 @@
 
 # Flowcharts and call graphs
 
-[Access review](flows/access-review.png) · [Caller graph](flows/local-png-render-callers.png) · [Team ownership](flows/team-ownership.png) · [Themes](chart-themes.md)
+[Markdown to PNG](#render-your-first-diagram) · [C# to flowchart](#from-c-to-a-flowchart) · [Gallery](#gallery) · [Themes](chart-themes.md)
 
 ## Render your first diagram
 
-Run this from the repository root to write a PNG and an editable diagrams.net file under `TestResults/`.
+Copy this block into a Markdown file or use [the included example](flows/order-routing.md). You specify the steps and connections. BrownPants positions the shapes and routes the arrows.
+
+````markdown
+```brownpants-flow
+flowchart order-routing
+node queue start "New order"
+node check decision "Valid?"
+node done end "Accepted"
+node hold end "On hold"
+edge queue -> check
+edge check -> done label "yes"
+edge check -> hold label "no"
+```
+````
+
+From the [source checkout](../README.md#quick-start), run the following command.
 
 ```sh
-dotnet run --project src/BrownPants.Cli -- diagram . docs/flows/access-review.md --output TestResults/review.png
+dotnet run --project src/BrownPants.Cli -- diagram . docs/flows/order-routing.md --direction left-to-right --theme-file docs/themes/midnight.json --output TestResults/orders.png
 ```
 
-[![Compact release check](flows/compact-release-check.png)](flows/compact-release-check.md)
+[![Order validation in the Midnight palette](flows/order-routing.png)](flows/order-routing.png)
+
+Open [the editable diagram](flows/order-routing.drawio) in diagrams.net to change labels or move shapes. To compare palettes, replace `--theme-file docs/themes/midnight.json` with `--theme blue-water` and choose a new output name.
+
+## From C# to a flowchart
+
+This example uses Roslyn to read the [batch save method](../examples/brownfield-bug-lab/managed/Persistence/OrderRepository.cs#L13-L17). Only load trusted projects. MSBuild evaluation can execute imported targets.
+
+```powershell
+dotnet run --project src/BrownPants.Cli -- chart flow examples/brownfield-bug-lab/managed `
+  --source Persistence/OrderRepository.cs `
+  --method 'global::LegacyOrderDesk.Persistence.OrderRepository<T>.Save(global::System.Collections.Generic.IEnumerable<T>)' `
+  --semantic --output TestResults/batch-save.png --theme blue-water
+```
+
+[![Batch save control flow with a loop and a separate finally region](flows/batch-save.png)](flows/batch-save.png)
+
+Follow the left-hand loop from B2 to B3 and back. The right-hand blocks represent cleanup of the enumerator. Roslyn models this region separately. The graph describes compiler control flow and cannot tell you how many orders were processed.
+
+The command writes both files under `examples/brownfield-bug-lab/managed/TestResults/`. Open [the editable graph](flows/batch-save.drawio) to inspect the block details. For other methods, copy the exact symbol from `inspect --semantic`.
 
 ## Write a chart
 
@@ -68,9 +102,19 @@ Regenerate the compact image with `dotnet run --project src/BrownPants.Cli -- di
 
 BrownPants can also import a supported diagrams.net `.drawio` file with `--input-format drawio`, then render a local PNG and editable XML sidecar. The current compatibility profile covers one page, the default layer, standard process/decision/terminal/input-output/cloud shapes, bounded styles, labels/tooltips, integer node geometry, and edge waypoints. It rejects multiple pages, custom shapes, HTML labels, external resources, nested layers, and other unmodeled XML instead of silently dropping it. This is a tested interoperability profile, not a claim of full diagrams.net compatibility; see the [format contract](../specs/068-polished-local-flowcharts/contracts/diagram-cli.md) and [synthetic corpus](../tests/BrownPants.Tests/Fixtures/DrawioCompatibility/README.md).
 
-Other charts make team structure, bug-investigation, and code-analysis questions easier to discuss:
-
 ## Gallery
+
+### What calls the renderer?
+
+[![Roslyn callers of the BrownPants PNG renderer](flows/local-png-render-callers.png)](flows/local-png-render-callers.png)
+
+[Reproduce the caller chart](flows/local-png-render-callers.md) · [Editable diagram](flows/local-png-render-callers.drawio)
+
+### How does a failed test get back to review?
+
+[![Release check with a retry loop](flows/compact-release-check.png)](flows/compact-release-check.png)
+
+[Markdown](flows/compact-release-check.md) · [Editable diagram](flows/compact-release-check.drawio)
 
 | Request | Example | What the chart clarifies |
 |---|---|---|

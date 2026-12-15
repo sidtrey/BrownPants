@@ -2,7 +2,7 @@
 
 # BrownPants guides
 
-Start with [your first investigation](first-investigation.md). You’ll follow a missing order from a literal search to two call paths, then run the checks yourself. Everything you need is in the sample project.
+Start with [your first flowchart](charts.md) to turn Markdown into a PNG and editable diagram, or try [your first investigation](first-investigation.md). You’ll follow a missing order from a literal search to two call paths, then run the checks yourself. Everything you need is in the sample project.
 
 ## Choose a task
 
