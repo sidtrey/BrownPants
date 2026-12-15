@@ -9,6 +9,13 @@ namespace BrownPants.Cli.Analysis;
 internal static class LocalFlowchartDrawioParser
 {
     private const int MaximumInflatedDiagramBytes = 128 * 1024 * 1024;
+    private static readonly HashSet<string> SupportedArrowTypes = new(StringComparer.Ordinal)
+    {
+        "none", "classic", "classicThin", "block", "blockThin", "open", "openThin", "oval",
+        "diamond", "diamondThin", "box", "halfCircle", "circle", "circlePlus", "cross",
+        "baseDash", "doubleBlock", "dash", "async", "openAsync", "manyOptional", "ERone", "ERmany",
+        "ERmandOne", "ERoneToMany", "ERzeroToMany", "ERzeroToOne"
+    };
 
     internal static LocalFlowchartDocument Parse(ReadOnlyMemory<byte> bytes, string sourcePath)
     {
@@ -108,10 +115,15 @@ internal static class LocalFlowchartDrawioParser
                     throw Error(sourcePath, "nested or non-default layers are not supported");
                 RejectExternalFeatures(cell, sourcePath);
                 var label = (string?)cell.Attribute("value") ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(label) || label.Length > LocalFlowchartParser.MaximumLabelLength || label.Any(char.IsControl))
+                if (string.IsNullOrWhiteSpace(label)
+                    || LocalFlowchartParser.ExceedsUnicodeScalarLimit(label, LocalFlowchartParser.MaximumLabelLength)
+                    || label.Any(character => char.IsControl(character) && character != '\n'))
                     throw Error(sourcePath, $"cell '{(string?)cell.Attribute("id")}' has an empty, oversized, or unsupported label");
-                if (((string?)cell.Attribute("tooltip"))?.Length > LocalFlowchartParser.MaximumDetailsLength)
+                var tooltip = (string?)cell.Attribute("tooltip");
+                if (LocalFlowchartParser.ExceedsUnicodeScalarLimit(tooltip, LocalFlowchartParser.MaximumImportedTooltipLength))
                     throw Error(sourcePath, $"vertex '{(string?)cell.Attribute("id")}' has an oversized tooltip");
+                if (HasUnsupportedControlCharacters(tooltip))
+                    throw Error(sourcePath, $"vertex '{(string?)cell.Attribute("id")}' tooltip contains unsupported control characters");
                 var geometries = cell.Elements().ToArray();
                 if (geometries.Length != 1) throw Error(sourcePath, $"vertex '{(string?)cell.Attribute("id")}' must contain exactly one geometry");
                 var geometry = geometries[0];
@@ -143,6 +155,7 @@ internal static class LocalFlowchartDrawioParser
 
         var nodeIds = nodeCells.Select((item, index) => (item.Id, InternalId: $"n{index}"))
             .ToDictionary(item => item.Id, item => item.InternalId, StringComparer.Ordinal);
+        var nodeCellsById = nodeCells.ToDictionary(item => item.Id, StringComparer.Ordinal);
         var nodes = nodeCells.Select((item, index) => new LocalFlowchartNode(nodeIds[item.Id], item.Shape, item.Label, 0, index,
             (string?)item.Cell.Attribute("tooltip"), new LocalFlowchartImportedGeometry(item.X, item.Y, item.Width, item.Height), item.Id,
             (string?)item.Cell.Attribute("style"))).ToArray();
@@ -155,10 +168,36 @@ internal static class LocalFlowchartDrawioParser
                 || (string?)geometries[0].Attribute("as") != "geometry")
                 throw Error(sourcePath, $"edge '{id}' has unsupported geometry");
             var geometry = geometries[0];
-            RejectUnknownAttributes(geometry, ["relative", "as"], sourcePath, "edge geometry");
-            var pointArrays = geometry.Elements().ToArray();
-            if (pointArrays.Length > 1 || pointArrays.Any(array => array.Name != "Array" || (string?)array.Attribute("as") != "points"))
+            RejectUnknownAttributes(geometry, ["x", "y", "relative", "as"], sourcePath, "edge geometry");
+            var relativeText = (string?)geometry.Attribute("relative");
+            if (relativeText is not (null or "0" or "1"))
+                throw Error(sourcePath, $"edge '{id}' has an invalid label-position relative value");
+            var relative = relativeText == "1";
+            var labelX = ReadLabelCoordinate(geometry, "x", sourcePath, relative ? -1 : -LocalFlowchartLayoutEngine.MaximumLogicalDimension,
+                relative ? 1 : LocalFlowchartLayoutEngine.MaximumLogicalDimension);
+            var labelY = ReadLabelCoordinate(geometry, "y", sourcePath,
+                -LocalFlowchartLayoutEngine.MaximumLogicalDimension, LocalFlowchartLayoutEngine.MaximumLogicalDimension);
+            var geometryChildren = geometry.Elements().ToArray();
+            var pointArrays = geometryChildren.Where(element => element.Name == "Array").ToArray();
+            var offsets = geometryChildren.Where(element => element.Name == "mxPoint"
+                && (string?)element.Attribute("as") == "offset").ToArray();
+            if (pointArrays.Length > 1 || offsets.Length > 1 || geometryChildren.Length != pointArrays.Length + offsets.Length
+                || pointArrays.Any(array => (string?)array.Attribute("as") != "points"))
                 throw Error(sourcePath, $"edge '{id}' has unsupported geometry children");
+            var hasOffset = offsets.Length == 1;
+            var offsetX = 0d;
+            var offsetY = 0d;
+            if (hasOffset)
+            {
+                RejectUnknownAttributes(offsets[0], ["x", "y", "as"], sourcePath, "edge label offset");
+                offsetX = ReadLabelCoordinate(offsets[0], "x", sourcePath,
+                    -LocalFlowchartLayoutEngine.MaximumLogicalDimension, LocalFlowchartLayoutEngine.MaximumLogicalDimension);
+                offsetY = ReadLabelCoordinate(offsets[0], "y", sourcePath,
+                    -LocalFlowchartLayoutEngine.MaximumLogicalDimension, LocalFlowchartLayoutEngine.MaximumLogicalDimension);
+            }
+            var labelPosition = geometry.Attribute("x") is not null || geometry.Attribute("y") is not null || hasOffset
+                ? new LocalFlowchartImportedLabelPosition(labelX, labelY, offsetX, offsetY, relative, hasOffset)
+                : null;
             var waypoints = new List<LocalFlowchartImportedWaypoint>();
             if (pointArrays.Length == 1)
             {
@@ -168,7 +207,8 @@ internal static class LocalFlowchartDrawioParser
                         throw Error(sourcePath, $"edge '{id}' has unsupported waypoint data");
                     RejectUnknownAttributes(point, ["x", "y", "as"], sourcePath, "edge waypoint");
                     if (waypoints.Count == 10000) throw Error(sourcePath, $"edge '{id}' exceeds 10,000 waypoints");
-                    waypoints.Add(new LocalFlowchartImportedWaypoint(ReadCoordinate(point, "x", sourcePath), ReadCoordinate(point, "y", sourcePath)));
+                    waypoints.Add(new LocalFlowchartImportedWaypoint(ReadCoordinate(point, "x", sourcePath),
+                        ReadCoordinate(point, "y", sourcePath)));
                 }
             }
             var from = (string?)cell.Attribute("source");
@@ -177,14 +217,23 @@ internal static class LocalFlowchartDrawioParser
                 throw Error(sourcePath, $"edge '{id}' must connect two supported vertices");
             var label = (string?)cell.Attribute("value");
             if (string.IsNullOrWhiteSpace(label)) label = null;
-            if (label?.Length > LocalFlowchartParser.MaximumLabelLength || label?.Any(char.IsControl) == true)
+            if (label is not null && (LocalFlowchartParser.ExceedsUnicodeScalarLimit(label, LocalFlowchartParser.MaximumLabelLength)
+                    || label.Any(character => char.IsControl(character) && character != '\n')))
                 throw Error(sourcePath, $"edge '{id}' has an oversized or unsupported label");
-            if (((string?)cell.Attribute("tooltip"))?.Length > LocalFlowchartParser.MaximumDetailsLength)
+            var tooltip = (string?)cell.Attribute("tooltip");
+            if (LocalFlowchartParser.ExceedsUnicodeScalarLimit(tooltip, LocalFlowchartParser.MaximumImportedTooltipLength))
                 throw Error(sourcePath, $"edge '{id}' has an oversized tooltip");
+            if (HasUnsupportedControlCharacters(tooltip))
+                throw Error(sourcePath, $"edge '{id}' tooltip contains unsupported control characters");
             var edgeStyle = (string?)cell.Attribute("style");
-            ValidateEdgeStyle(edgeStyle, sourcePath, id);
+            var parsedEdgeStyle = ValidateEdgeStyle(edgeStyle, sourcePath, id);
+            var sourceCell = nodeCellsById[from];
+            var targetCell = nodeCellsById[to];
+            var styledSourcePoint = ReadStyleConnectionPoint(parsedEdgeStyle, "exit", sourceCell, sourcePath, id);
+            var styledTargetPoint = ReadStyleConnectionPoint(parsedEdgeStyle, "entry", targetCell, sourcePath, id);
             edges.Add(new LocalFlowchartEdge(fromId, toId, label, 0, edges.Count, id,
-                (string?)cell.Attribute("tooltip"), edgeStyle, waypoints));
+                (string?)cell.Attribute("tooltip"), edgeStyle, waypoints, styledSourcePoint, styledTargetPoint,
+                labelPosition));
         }
         var pageWidth = ReadOptionalDimension(model, "pageWidth", sourcePath);
         var pageHeight = ReadOptionalDimension(model, "pageHeight", sourcePath);
@@ -198,24 +247,73 @@ internal static class LocalFlowchartDrawioParser
     {
         var values = ParseStyle(style, sourcePath, id);
         if (values.Keys.Any(key => key is not ("ellipse" or "rhombus" or "parallelogram" or "cloud" or "rounded" or "whiteSpace" or "html"
-            or "fillColor" or "strokeColor" or "fontColor" or "fontStyle" or "align" or "verticalAlign" or "spacing" or "shadow"
-            or "perimeter" or "shape" or "arcSize")))
+            or "fillColor" or "strokeColor" or "strokeWidth" or "fontColor" or "fontStyle" or "align" or "verticalAlign" or "spacing" or "shadow" or "opacity"
+            or "perimeter" or "shape" or "arcSize" or "absoluteArcSize" or "roundedPerimeter")))
             throw Error(sourcePath, $"vertex '{id}' uses unsupported style features");
         if (values.TryGetValue("shape", out var declaredShape)
-            && declaredShape is not ("rectangle" or "rect" or "rhombus" or "parallelogram" or "ellipse" or "cloud"))
+            && declaredShape is not ("rectangle" or "rect" or "rhombus" or "parallelogram" or "ellipse" or "cloud" or "hexagon" or "triangle" or "trapezoid"))
             throw Error(sourcePath, $"vertex '{id}' uses unsupported shape '{declaredShape}'");
-        if (values.GetValueOrDefault("html") is "1" or "true")
-            throw Error(sourcePath, $"vertex '{id}' uses an HTML label, which is unsupported");
+        var legacyShapeTokens = new[] { "ellipse", "rhombus", "parallelogram", "cloud" }
+            .Where(values.ContainsKey).ToArray();
+        if (legacyShapeTokens.Any(key => values[key].Length != 0)
+            || legacyShapeTokens.Length > 1
+            || declaredShape is not null && legacyShapeTokens.Any(key => !LegacyShapeMatches(declaredShape, key)))
+            throw Error(sourcePath, $"vertex '{id}' has conflicting or malformed shape declarations");
+        if (values.TryGetValue("perimeter", out var declaredPerimeter))
+        {
+            var effectiveShape = declaredShape ?? legacyShapeTokens.FirstOrDefault() ?? "rectangle";
+            var expectedPerimeter = effectiveShape switch
+            {
+                "rectangle" or "rect" => "rectanglePerimeter",
+                "ellipse" => "ellipsePerimeter",
+                "rhombus" => "rhombusPerimeter",
+                "parallelogram" => "parallelogramPerimeter",
+                "hexagon" => "hexagonPerimeter2",
+                "triangle" => "trianglePerimeter",
+                "trapezoid" => "trapezoidPerimeter",
+                "cloud" => "cloudPerimeter",
+                _ => null
+            };
+            if (expectedPerimeter is not null && declaredPerimeter != expectedPerimeter)
+                throw Error(sourcePath, $"vertex '{id}' perimeter '{declaredPerimeter}' does not match shape '{effectiveShape}'");
+        }
+        if (values.TryGetValue("html", out var html) && html != "0")
+            throw Error(sourcePath, $"vertex '{id}' uses an unsupported html style value; HTML labels are unsupported");
+        if (new[] { "rounded", "shadow", "absoluteArcSize", "roundedPerimeter" }.Any(key => values.TryGetValue(key, out var flag)
+                && flag is not ("0" or "1")))
+            throw Error(sourcePath, $"vertex '{id}' uses unsupported or unsafe style features");
+        if (values.TryGetValue("whiteSpace", out var whiteSpace) && whiteSpace is not ("wrap" or "nowrap")
+            || values.TryGetValue("fontStyle", out var fontStyle) && fontStyle is not ("0" or "1" or "2" or "3" or "4" or "5" or "6" or "7")
+            || values.TryGetValue("align", out var align) && align is not ("left" or "center" or "right")
+            || values.TryGetValue("verticalAlign", out var verticalAlign) && verticalAlign is not ("top" or "middle" or "bottom")
+            || values.TryGetValue("spacing", out var spacing) && !IsDecimalWithin(spacing, 0m, LocalFlowchartLayoutEngine.MaximumLogicalDimension)
+            || values.TryGetValue("strokeWidth", out var strokeWidth)
+                && !IsDecimalWithin(strokeWidth, 0.01m, LocalFlowchartLayoutEngine.MaximumImportedNodeStrokeWidth)
+            || values.TryGetValue("arcSize", out var arcSize)
+                && !IsDecimalWithin(arcSize, 0m, values.GetValueOrDefault("absoluteArcSize") == "1"
+                    ? LocalFlowchartLayoutEngine.MaximumLogicalDimension : 50m)
+            || values.TryGetValue("opacity", out var opacity) && !IsDecimalWithin(opacity, 0m, 100m)
+            || values.TryGetValue("perimeter", out var perimeter) && perimeter is not (
+                "rectanglePerimeter" or "ellipsePerimeter" or "rhombusPerimeter" or "trianglePerimeter" or "hexagonPerimeter2"
+                or "parallelogramPerimeter" or "trapezoidPerimeter" or "calloutPerimeter" or "backbonePerimeter"
+                or "centerPerimeter" or "stepPerimeter" or "cloudPerimeter"))
+            throw Error(sourcePath, $"vertex '{id}' uses unsupported or unsafe style features");
         foreach (var colorKey in new[] { "fillColor", "strokeColor", "fontColor" })
             if (values.TryGetValue(colorKey, out var color) && color is not ("none" or "default")
                 && !System.Text.RegularExpressions.Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                 throw Error(sourcePath, $"vertex '{id}' has an unsupported {colorKey} value");
-        if (values.ContainsKey("rhombus") || values.GetValueOrDefault("shape") == "rhombus") return LocalFlowchartNodeShape.Decision;
-        if (values.ContainsKey("parallelogram") || values.GetValueOrDefault("shape") == "parallelogram") return LocalFlowchartNodeShape.InputOutput;
-        if (values.ContainsKey("ellipse") || values.GetValueOrDefault("shape") == "ellipse") return LocalFlowchartNodeShape.Start;
-        if (values.GetValueOrDefault("shape") == "cloud") return LocalFlowchartNodeShape.Cloud;
+        var resolvedShape = declaredShape ?? legacyShapeTokens.FirstOrDefault() ?? "rectangle";
+        if (resolvedShape == "rhombus") return LocalFlowchartNodeShape.Decision;
+        if (resolvedShape == "parallelogram") return LocalFlowchartNodeShape.InputOutput;
+        if (resolvedShape == "ellipse") return LocalFlowchartNodeShape.Start;
+        if (resolvedShape == "cloud") return LocalFlowchartNodeShape.Cloud;
+        if (resolvedShape == "hexagon") return LocalFlowchartNodeShape.Hexagon;
+        if (resolvedShape == "triangle") return LocalFlowchartNodeShape.Triangle;
+        if (resolvedShape == "trapezoid") return LocalFlowchartNodeShape.Trapezoid;
         return LocalFlowchartNodeShape.Process;
     }
+
+    private static bool LegacyShapeMatches(string declaredShape, string legacyShape) => declaredShape == legacyShape;
 
     private static Dictionary<string, string> ParseStyle(string? style, string sourcePath, string id)
     {
@@ -225,14 +323,16 @@ internal static class LocalFlowchartDrawioParser
             var separator = item.IndexOf('=');
             var key = separator < 0 ? item : item[..separator];
             var value = separator < 0 ? string.Empty : item[(separator + 1)..];
-            if (key.Length == 0 || value.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '#' or '.' or '_' or '-' or '%'))
+            if (key.Length == 0 || value.Any(character => !(char.IsAsciiLetterOrDigit(character)
+                    || character is '#' or '.' or '_' or '-' or '%'
+                    || key == "dashPattern" && character == ' '))
                 || !values.TryAdd(key, value))
                 throw Error(sourcePath, $"cell '{id}' has malformed or ambiguous style data");
         }
         return values;
     }
 
-    private static void ValidateEdgeStyle(string? style, string sourcePath, string id)
+    private static IReadOnlyDictionary<string, string> ValidateEdgeStyle(string? style, string sourcePath, string id)
     {
         var values = ParseStyle(style, sourcePath, id);
         var supportedEdgeStyles = new HashSet<string>(StringComparer.Ordinal)
@@ -243,16 +343,80 @@ internal static class LocalFlowchartDrawioParser
         var supported = new HashSet<string>(StringComparer.Ordinal)
         {
             "edgeStyle", "rounded", "orthogonalLoop", "jettySize", "html", "endArrow", "endFill", "startArrow", "startFill",
-            "strokeColor", "fontColor", "labelBackgroundColor", "strokeWidth", "dashed", "dashPattern", "opacity",
+            "strokeColor", "fontColor", "fontStyle", "labelBackgroundColor", "strokeWidth", "dashed", "dashPattern", "opacity",
+            "startSize", "endSize", "startFillColor", "endFillColor", "startStrokeColor", "endStrokeColor",
+            "perimeterSpacing", "sourcePerimeterSpacing", "targetPerimeterSpacing",
+            "strokeOpacity", "jumpStyle", "jumpSize", "jumpLayers",
             "exitX", "exitY", "entryX", "entryY"
         };
         if (values.Keys.Any(key => !supported.Contains(key))
             || values.TryGetValue("edgeStyle", out var edgeStyle) && !supportedEdgeStyles.Contains(edgeStyle)
-            || values.TryGetValue("html", out var html) && html is "1" or "true"
-            || new[] { "strokeColor", "fontColor", "labelBackgroundColor" }.Any(colorKey =>
+            || values.TryGetValue("html", out var html) && html != "0"
+            || new[] { "rounded", "orthogonalLoop", "endFill", "startFill", "dashed" }
+                .Any(key => values.TryGetValue(key, out var flag) && flag is not ("0" or "1"))
+            || values.TryGetValue("jettySize", out var jettySize) && jettySize != "auto"
+                && !IsDecimalWithin(jettySize, 0m, LocalFlowchartLayoutEngine.MaximumLogicalDimension)
+            || values.TryGetValue("strokeWidth", out var strokeWidth)
+                && !IsDecimalWithin(strokeWidth, 0.01m, LocalFlowchartLayoutEngine.MaximumImportedConnectorStrokeWidth)
+            || new[] { "startSize", "endSize" }.Any(key => values.TryGetValue(key, out var markerSize)
+                && !IsDecimalWithin(markerSize, 1m, LocalFlowchartLayoutEngine.MaximumImportedArrowSize))
+            || new[] { "perimeterSpacing", "sourcePerimeterSpacing", "targetPerimeterSpacing" }
+                .Any(key => values.TryGetValue(key, out var spacing)
+                    && !IsDecimalWithin(spacing, 0m, LocalFlowchartLayoutEngine.MaximumImportedEndpointSpacing))
+            || values.TryGetValue("fontStyle", out var fontStyle) && fontStyle is not ("0" or "1" or "2" or "3" or "4" or "5" or "6" or "7")
+            || values.TryGetValue("opacity", out var opacity) && !IsDecimalWithin(opacity, 0m, 100m)
+            || values.TryGetValue("strokeOpacity", out var strokeOpacity) && !IsDecimalWithin(strokeOpacity, 0m, 100m)
+            || values.TryGetValue("jumpStyle", out var jumpStyle) && jumpStyle is not ("arc" or "gap" or "sharp" or "line")
+            || values.TryGetValue("jumpSize", out var jumpSize) && !IsDecimalWithin(jumpSize, 1m, 64m)
+            || values.TryGetValue("jumpLayers", out var jumpLayers) && jumpLayers is not ("0" or "1")
+            || values.TryGetValue("dashPattern", out var dashPattern) && !IsValidDashPattern(dashPattern)
+            || new[] { "endArrow", "startArrow" }.Any(key => values.TryGetValue(key, out var arrowType)
+                && !SupportedArrowTypes.Contains(arrowType))
+            || new[] { "exitX", "exitY", "entryX", "entryY" }.Any(key => values.TryGetValue(key, out var coordinate)
+                && (!decimal.TryParse(coordinate, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var fraction)
+                    || fraction is < 0m or > 1m))
+            || new[] { "strokeColor", "fontColor", "labelBackgroundColor", "startFillColor", "endFillColor",
+                    "startStrokeColor", "endStrokeColor" }.Any(colorKey =>
                 values.TryGetValue(colorKey, out var color) && color is not ("none" or "default")
                     && !System.Text.RegularExpressions.Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)))
             throw Error(sourcePath, $"edge '{id}' uses unsupported or unsafe style features");
+        if (new[] { "startFillColor", "endFillColor", "startStrokeColor", "endStrokeColor" }
+            .Any(colorKey => values.TryGetValue(colorKey, out var color) && color.Equals("none", StringComparison.OrdinalIgnoreCase)))
+            throw Error(sourcePath, $"edge '{id}' uses unsupported or unsafe style features");
+        return values;
+    }
+
+    private static bool IsDecimalWithin(string text, decimal minimum, decimal maximum) =>
+        decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)
+        && value >= minimum && value <= maximum;
+
+    private static bool IsValidDashPattern(string pattern)
+    {
+        var values = pattern.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return values.Length is > 0 and <= 16
+            && values.All(value => IsDecimalWithin(value, 0.01m, LocalFlowchartLayoutEngine.MaximumLogicalDimension));
+    }
+
+    private static LocalFlowchartImportedWaypoint? ReadStyleConnectionPoint(
+        IReadOnlyDictionary<string, string> style, string prefix,
+        (XElement Cell, string Id, LocalFlowchartNodeShape Shape, string Label, int X, int Y, int Width, int Height) node,
+        string sourcePath, string edgeId)
+    {
+        var hasX = style.TryGetValue(prefix + "X", out var xText);
+        var hasY = style.TryGetValue(prefix + "Y", out var yText);
+        if (hasX != hasY)
+            throw Error(sourcePath, $"edge '{edgeId}' must specify both {prefix}X and {prefix}Y connection-point coordinates");
+        if (!hasX)
+            return null;
+        if (!decimal.TryParse(xText, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var xFraction)
+            || !decimal.TryParse(yText, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var yFraction))
+            throw Error(sourcePath, $"edge '{edgeId}' has invalid {prefix} connection-point coordinates");
+        var x = (long)node.X + decimal.ToInt64(decimal.Round(node.Width * xFraction, 0, MidpointRounding.AwayFromZero));
+        var y = (long)node.Y + decimal.ToInt64(decimal.Round(node.Height * yFraction, 0, MidpointRounding.AwayFromZero));
+        if (x < -LocalFlowchartLayoutEngine.MaximumLogicalDimension || x > LocalFlowchartLayoutEngine.MaximumLogicalDimension
+            || y < -LocalFlowchartLayoutEngine.MaximumLogicalDimension || y > LocalFlowchartLayoutEngine.MaximumLogicalDimension)
+            throw Error(sourcePath, $"edge '{edgeId}' connection point exceeds the supported coordinate limit");
+        return new LocalFlowchartImportedWaypoint((int)x, (int)y);
     }
 
     private static XElement DecodeCompressedPage(XElement page, string sourcePath)
@@ -322,6 +486,16 @@ internal static class LocalFlowchartDrawioParser
         return value;
     }
 
+    private static double ReadLabelCoordinate(XElement geometry, string name, string sourcePath, double minimum, double maximum)
+    {
+        var attribute = geometry.Attribute(name);
+        if (attribute is null) return 0;
+        if (!double.TryParse(attribute.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            || !double.IsFinite(value) || value < minimum || value > maximum)
+            throw Error(sourcePath, $"edge label geometry {name} must be a finite number between {minimum.ToString(CultureInfo.InvariantCulture)} and {maximum.ToString(CultureInfo.InvariantCulture)}");
+        return value;
+    }
+
     private static int ReadDimension(XElement geometry, string name, string sourcePath)
     {
         if (!int.TryParse((string?)geometry.Attribute(name), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
@@ -337,5 +511,8 @@ internal static class LocalFlowchartDrawioParser
     }
 
     private static string SafeDiagramId(string id) => string.IsNullOrWhiteSpace(id) ? "imported" : id;
+    private static bool HasUnsupportedControlCharacters(string? value) =>
+        value?.Any(character => char.IsControl(character) && character != '\n') == true;
+
     private static LocalFlowchartFormatException Error(string sourcePath, string message) => new($"{sourcePath}: {message}.");
 }

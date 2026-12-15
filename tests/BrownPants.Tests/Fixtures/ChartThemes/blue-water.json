@@ -14,6 +14,9 @@
     "inputOutput": { "fill": "#C1E4EA", "stroke": "#1F6475" },
     "person": { "fill": "#DCEEF3", "stroke": "#1F6475" },
     "cloud": { "fill": "#E3F2F2", "stroke": "#1F6475" },
-    "end": { "fill": "#CDEFE3", "stroke": "#1F6475" }
+    "end": { "fill": "#CDEFE3", "stroke": "#1F6475" },
+    "hexagon": { "fill": "#D8EBF2", "stroke": "#1F6475" },
+    "triangle": { "fill": "#D1E8EE", "stroke": "#1F6475" },
+    "trapezoid": { "fill": "#DCEDF3", "stroke": "#1F6475" }
   }
 }

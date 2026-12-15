@@ -1,6 +1,8 @@
 # Release pipeline review
 
-This large example follows a proposed change through compilation, tests, security review, human pull-request approval, deployment, and recovery paths. BrownPants renders it as four ordered 1800-pixel tiles with 128-pixel shared edges. The manifest identifies exact origins and overlap. The renderer's crossing-aware route refinement keeps every declared connection and eliminates unrelated connector crossings in this example.
+This large example follows a proposed change through compilation, tests, security review, human pull-request approval, deployment, and recovery paths. BrownPants renders it as four ordered 1800-pixel tiles with 128-pixel shared edges. The manifest identifies exact origins and overlap. All declared connections are preserved, and the current router avoids unrelated connector crossings in this fixture.
+
+Tile-local editable sources retain labels when the edge's nodes, route, and full label bounds fit inside the viewport. Labels on clipped connector fragments are saved in the connector tooltip so sidecars remain importable without moving a label over another shape or route.
 
 Regenerate from the repository root with `dotnet run --project src/BrownPants.Cli -- diagram . docs/flows/tiled-release-pipeline.md --output docs/flows/tiled-release-pipeline.png --tile-size 1800 --overlap 128 --overwrite`.
 

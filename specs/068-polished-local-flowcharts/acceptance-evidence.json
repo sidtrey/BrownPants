@@ -840,6 +840,13 @@
         "docs/flows/access-review.png"
       ],
       "result": "passed"
+    },
+    {
+      "taskId": "T061",
+      "criterionIds": ["SC-010"],
+      "verificationCommand": "Show the caller or QA chart and summary to five independent reviewers for 30 seconds each. Record how many identify purpose, impact and evidence completeness against SC-010.",
+      "evidencePaths": ["docs/chart-review-scorecard.md", "specs/068-polished-local-flowcharts/verification.md"],
+      "result": "planned"
     }
   ]
 }

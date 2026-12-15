@@ -4,12 +4,18 @@ internal static class CallTreeDiagramCommand
 {
     internal static int Run(string[] args, TextWriter output, TextWriter error)
     {
+        if (args.Length > 0 && args[0].Equals("ownership", StringComparison.OrdinalIgnoreCase))
+            return BranchOwnershipCommand.Run(args[1..], output, error);
         if (args.Length > 0 && args[0].Equals("flow", StringComparison.OrdinalIgnoreCase))
             return MethodControlFlowDiagramCommand.Run(args.Skip(1).ToArray(), output, error);
         if (args.Length == 0 || args[0] is "--help" or "-h") return WriteHelp(output);
-        if (!args[0].Equals("callers", StringComparison.OrdinalIgnoreCase))
+        var outgoing = args[0].Equals("callees", StringComparison.OrdinalIgnoreCase);
+        var pack = args[0].Equals("pack", StringComparison.OrdinalIgnoreCase);
+        if (!pack && !outgoing && !args[0].Equals("callers", StringComparison.OrdinalIgnoreCase))
             return Invalid(error, "Usage: brownpants chart callers <repository> --source <relative-path> --method <exact-symbol> --semantic --output <path>");
 
+        if (args.Length == 2 && args[1] is "--help" or "-h") return WriteHelp(output);
+        var relationship = outgoing ? "callees" : "callers";
         string? repository = null;
         string? source = null;
         string? method = null;
@@ -18,7 +24,8 @@ internal static class CallTreeDiagramCommand
         var overwrite = false;
         var format = "png";
         var direction = LocalFlowchartDirection.TopDown;
-        var depth = 8;
+        string? view = null;
+        var depth = pack ? 2 : 8;
         var sampleLimit = 1000;
         int? tileSize = null;
         var overlap = 64;
@@ -38,13 +45,18 @@ internal static class CallTreeDiagramCommand
                 overwrite = true;
             }
             else if (option is "--source" or "--method" or "--output" or "--format" or "--direction"
-                or "--depth" or "--limit" or "--tile-size" or "--overlap" or "--theme" or "--theme-file")
+                or "--view" or "--depth" or "--limit" or "--tile-size" or "--overlap" or "--theme" or "--theme-file")
             {
                 if (++index >= args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                     return Invalid(error, $"{option} requires a value.");
                 var value = args[index];
                 switch (option)
                 {
+                    case "--view":
+                        if (!pack || view is not null || !FeatureChartPack.ViewNames.Contains(value, StringComparer.Ordinal))
+                            return Invalid(error, $"Use --view once with chart pack. Choose {string.Join(", ", FeatureChartPack.ViewNames)}.");
+                        view = value;
+                        break;
                     case "--source":
                         if (source is not null) return Invalid(error, "--source may be supplied only once.");
                         source = value;
@@ -102,8 +114,11 @@ internal static class CallTreeDiagramCommand
         if (repository is null || source is null || method is null || destination is null)
             return Invalid(error, "Repository, --source, --method, and --output are required.");
         if (themeName is not null && themeFile is not null) return Invalid(error, "Choose either --theme or --theme-file, not both.");
+        if (pack && overwrite) return Invalid(error, "Choose a new output directory for each chart pack.");
+        if (pack && !semanticEnabled) return Invalid(error, "Chart packs require --semantic because imported MSBuild targets may execute.");
         if (!semanticEnabled)
-            return Invalid(error, "Caller charts require explicit --semantic because project evaluation can execute imported MSBuild targets.");
+            return Invalid(error, outgoing ? "Callee charts require explicit --semantic because project evaluation can execute imported MSBuild targets."
+                : "Caller charts require explicit --semantic because project evaluation can execute imported MSBuild targets.");
         if (!Path.GetExtension(source).Equals(".cs", StringComparison.OrdinalIgnoreCase)
             && !Path.GetExtension(source).Equals(".vb", StringComparison.OrdinalIgnoreCase))
             return Invalid(error, "--source must identify a C# or Visual Basic source file.");
@@ -132,35 +147,46 @@ internal static class CallTreeDiagramCommand
                 throw new ArgumentException("The repository root and source path cannot pass through symbolic links or reparse points.");
             if (!File.Exists(sourceFullPath)) throw new FileNotFoundException($"Source '{relativeSource}' was not found.");
 
+            if (pack) FeatureChartPack.ValidateDestination(root, destination);
             output.WriteLine("Running local Roslyn semantic analysis. Project evaluation may execute imported MSBuild targets.");
-            var inventory = RepositoryScanner.Scan(root, sampleLimit: 10_000);
             var files = RepositoryScanner.DiscoverFiles(root);
+            var needsFlow = pack && view is null or "all" or "flow" or "errors";
             var semantic = CSharpSemanticAnalyzer.AnalyzeRepository(root,
-                inventory.DotNetProjects.Select(project => project.Path).ToArray(),
-                files.Where(path => path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)).ToArray(), 10_000);
-            var result = CallTreeDiagramAnalyzer.Analyze(semantic, relativeSource, method, depth, sampleLimit);
+                files.Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase)).ToArray(),
+                files.Where(path => path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)).ToArray(), 10_000,
+                controlFlowSourcePath: needsFlow ? relativeSource : null, exactControlFlowMethod: needsFlow ? method : null);
+            if (pack)
+                return FeatureChartPack.Write(root, destination, semantic, relativeSource, method, depth, sampleLimit,
+                    format, direction, tileSize, overlap, theme, output, view ?? "all");
+            var result = CallTreeDiagramAnalyzer.Analyze(semantic, relativeSource, method, depth, sampleLimit, outgoing);
             var rootNode = result.Document.Nodes.Single(node => node.Label.StartsWith("Target:", StringComparison.Ordinal));
-            var summary = $"This chart traces callers of {rootNode.Label}: {result.DirectCallerCount} direct and {result.TransitiveCallerCount} transitive callers through depth {depth}."
+            var summary = $"This chart traces {relationship} of {rootNode.Label}: {result.DirectCallerCount} direct and {result.TransitiveCallerCount} transitive {relationship} through depth {depth}."
                 + (result.TestCandidateCount > 0
                     ? $" It marks {result.TestCandidateCount} test-path candidate(s); these paths do not prove runtime coverage."
                     : " Test coverage is not inferred from source paths.");
             if (!result.IsComplete)
-                summary += " Analysis is partial: " + string.Join(" ", result.Limitations.Take(2));
+                summary += " Analysis is partial: " + string.Join(" ", result.Limitations);
             return LocalFlowchartCommand.WriteGeneratedDocument(root, destination, format, result.Document,
                 direction, tileSize, overlap, overwrite, summary, output, error, theme);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
             or LocalFlowchartFormatException or System.Security.SecurityException)
         {
-            error.WriteLine($"Unable to create caller chart: {exception.Message}");
+            error.WriteLine($"Unable to create {(pack ? "feature" : outgoing ? "callee" : "caller")} chart: {exception.Message}");
             return 1;
         }
     }
 
     private static int WriteHelp(TextWriter output)
     {
-        output.WriteLine("Usage: brownpants chart <callers|flow> ...");
+        output.WriteLine("Usage: brownpants chart <callers|callees|flow|pack|ownership> ...");
+        output.WriteLine("  ownership: map changed project areas, declared owners and separate local author evidence.");
+        output.WriteLine(BranchOwnershipCommand.Usage);
         output.WriteLine("  callers: show compiler-resolved methods that reach the selected target.");
+        output.WriteLine("  callees: follow outgoing compiler-resolved dependencies with the same options as callers.");
+        output.WriteLine("  pack: generate callers, callees and method flow together. Use callers options with --output <new-directory>, default depth 2, no --overwrite.");
+        output.WriteLine($"  chart pack --view <{string.Join("|", FeatureChartPack.ViewNames)}> selects one view or all (default).");
         output.WriteLine("  flow: show Roslyn basic blocks and decisions inside one selected C# or Visual Basic method.");
         output.WriteLine("Usage: brownpants chart callers <repository> --source <relative.cs|vb> --method <exact-symbol> --semantic --output <relative.png|drawio> [--depth 1..100] [--limit 1..10000] [--direction top-down|left-to-right] [--theme default|blue-water|high-contrast | --theme-file <relative.json>] [--tile-size 256..4000] [--overlap pixels] [--overwrite]");
         output.WriteLine("  --method must exactly match the fully qualified compiler symbol reported by `brownpants inspect <repository> --semantic --format markdown`.");

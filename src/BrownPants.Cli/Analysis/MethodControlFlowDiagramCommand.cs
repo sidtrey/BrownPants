@@ -119,10 +119,10 @@ internal static class MethodControlFlowDiagramCommand
             if (!File.Exists(sourceFullPath)) throw new FileNotFoundException($"Source '{relativeSource}' was not found.");
 
             output.WriteLine("Building a local Roslyn control-flow graph. Project evaluation may execute imported MSBuild targets.");
-            var inventory = RepositoryScanner.Scan(root, sampleLimit: 10_000);
             var files = RepositoryScanner.DiscoverFiles(root);
             var semantic = CSharpSemanticAnalyzer.AnalyzeRepository(root,
-                inventory.DotNetProjects.Select(project => project.Path).ToArray(),
+                files.Where(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase)).ToArray(),
                 files.Where(path => path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)).ToArray(),
                 sampleLimit: 10_000, controlFlowSourcePath: relativeSource, exactControlFlowMethod: method);
             var snapshot = semantic.RequestedControlFlow

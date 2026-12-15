@@ -19,6 +19,7 @@ public static class MarkdownReport
         AppendList(report, inventory.ProjectMarkers, "No known project markers found.");
         report.AppendLine();
         AppendProjectSystems(report, inventory.ProjectSystems);
+        AppendDeveloperWorkspaces(report, inventory.DeveloperWorkspaces);
         AppendLanguageCoverage(report, inventory.LanguageCoverage);
         report.AppendLine("## File types");
         report.AppendLine();
@@ -37,16 +38,96 @@ public static class MarkdownReport
         AppendList(report, inventory.TopLevelEntries, "No visible entries.");
         report.AppendLine();
         AppendSddWorkflows(report, inventory.SddWorkflows, inventory.SddWorkflowIssues);
+        if (inventory.SddWorkflows.Any(workflow => workflow.Name == "Spec Kit"))
+            AppendSddArtifactConsistency(report, inventory.SddArtifactConsistency);
         AppendDotNetProjects(report, inventory.DotNetProjects);
         AppendNativeProjects(report, inventory.NativeProjects);
         AppendCSharpAnalysis(report, inventory.CSharp);
         AppendVisualBasicAnalysis(report, inventory.VisualBasic);
         AppendArchitecturePatterns(report, inventory.ArchitecturePatterns);
         AppendJavaScriptTypeScript(report, inventory.JavaScriptTypeScript);
+        AppendWorkMarkers(report, inventory.WorkMarkers);
+        AppendImplementationPlaceholders(report, inventory.ImplementationPlaceholders);
+        AppendDroppedCollectionMappings(report, inventory.DroppedCollectionMappings);
         report.AppendLine("## Evidence limits");
         report.AppendLine();
         report.AppendLine("Default Roslyn analysis provides syntax-level evidence without evaluating MSBuild conditions, imports, or project preprocessor symbols. Semantic mode loads projects separately when requested. Neither parse diagnostics nor unresolved symbols alone prove that a project fails to build. Review source, project files, and workspace issues before planning changes.");
         return report.ToString().TrimEnd();
+    }
+
+    private static void AppendDeveloperWorkspaces(StringBuilder report, DeveloperWorkspaceAnalysis analysis)
+    {
+        if (analysis.FileCount == 0) return;
+        report.AppendLine("## Developer workspaces");
+        report.AppendLine();
+        report.AppendLine("Declared members are compared with scanned paths. Empty or excluded folders can be absent. IDE settings, tasks and external folders are not loaded.");
+        report.AppendLine();
+        foreach (var workspace in analysis.Workspaces)
+        {
+            report.AppendLine($"- {workspace.Kind} `{Escape(workspace.Path)}` ({workspace.Status})");
+            foreach (var member in workspace.Members)
+            {
+                var path = member.Path is null ? "" : $" `{Escape(member.Path)}`";
+                report.AppendLine($"  - {member.Kind}{path} ({member.Status})");
+            }
+            if (workspace.OmittedMemberCount > 0)
+                report.AppendLine($"  - {workspace.OmittedMemberCount} more members omitted by the sample limit.");
+        }
+        if (analysis.OmittedFileCount > 0)
+            report.AppendLine($"- {analysis.OmittedFileCount} workspace files omitted by the sample limit.");
+        report.AppendLine();
+    }
+
+    private static void AppendWorkMarkers(StringBuilder report, WorkMarkerAnalysis analysis)
+    {
+        report.AppendLine("## Source work markers");
+        report.AppendLine();
+        report.AppendLine($"- Markers found: {analysis.MarkerCount}; source files scanned: {analysis.SourceFilesScanned}; bytes read: {analysis.BytesScanned}; files skipped by read limits or access errors: {analysis.FilesSkipped}.");
+        report.AppendLine("- Marker locations and C# syntax contexts are source evidence only, not proof that a marker is actionable; line contents are not included.");
+        if (analysis.Markers.Count == 0)
+        {
+            report.AppendLine("No TODO, FIXME, HACK, or XXX markers found in scanned source files.");
+        }
+        else
+        {
+            foreach (var marker in analysis.Markers)
+                report.AppendLine($"- `{Escape(marker.Kind)}` [{Escape(marker.Context)}] `{Escape(marker.Path)}:{marker.Line}:{marker.Column}`");
+        }
+        if (analysis.OmittedMarkerCount > 0)
+            report.AppendLine($"- {analysis.OmittedMarkerCount} marker locations omitted by the sample limit.");
+        report.AppendLine();
+    }
+
+    private static void AppendImplementationPlaceholders(StringBuilder report, ImplementationPlaceholderAnalysis analysis)
+    {
+        report.AppendLine("## No-op implementation candidates");
+        report.AppendLine();
+        report.AppendLine($"- C# source files scanned: {analysis.SourceFilesScanned}; bytes read: {analysis.BytesScanned}; files skipped by read limits or access errors: {analysis.FilesSkipped}.");
+        report.AppendLine($"- Candidate methods and properties: {analysis.CandidateCount}; omitted by the sample limit: {analysis.OmittedCandidateCount}.");
+        report.AppendLine("- Syntax-only candidates may be intentional behavior; indirect candidates identify one-hop same-type wrappers to a direct NotImplementedException factory. Review the implementation, overloads, callers, tests, and requirements before treating one as a defect.");
+        foreach (var candidate in analysis.Candidates)
+        {
+            report.AppendLine($"- {Escape(candidate.Kind)} [{Escape(candidate.Scope)}] `{Escape(candidate.Path)}:{candidate.Line}` `{Escape(candidate.ContainingType)}.{Escape(candidate.Signature)}` — `{Escape(candidate.Evidence)}`");
+        }
+        if (analysis.CandidateCount == 0)
+            report.AppendLine("No matching no-op implementation candidates found in scanned C# files.");
+        report.AppendLine();
+    }
+
+    private static void AppendDroppedCollectionMappings(StringBuilder report, DroppedCollectionMappingAnalysis analysis)
+    {
+        report.AppendLine("## Possible dropped collection mappings");
+        report.AppendLine();
+        report.AppendLine($"- C# source files scanned: {analysis.SourceFilesScanned}; bytes read: {analysis.BytesScanned}; files skipped by read limits or access errors: {analysis.FilesSkipped}.");
+        report.AppendLine($"- Candidate calls: {analysis.CandidateCount}; omitted by the sample limit: {analysis.OmittedCandidateCount}.");
+        report.AppendLine("- Syntax-only candidates combine an empty collection argument with member reads from one source object in another argument. They do not prove the source data should be copied; review the target method and requirements.");
+        foreach (var candidate in analysis.Candidates)
+        {
+            report.AppendLine($"- [{Escape(candidate.Scope)}] `{Escape(candidate.Path)}:{candidate.Line}` `{Escape(candidate.ContainingType)}.{Escape(candidate.Signature)}` calls `{Escape(candidate.TargetMethod)}` with empty argument(s) {Escape(candidate.EmptyArgumentIndexes)} while reading `{Escape(candidate.SourceObject)}` — `{Escape(candidate.Evidence)}`");
+        }
+        if (analysis.CandidateCount == 0)
+            report.AppendLine("No matching possible dropped collection mappings found in scanned C# files.");
+        report.AppendLine();
     }
 
     private static void AppendProjectSystems(StringBuilder report, IReadOnlyList<ProjectSystemInfo> systems)
@@ -116,6 +197,30 @@ public static class MarkdownReport
         }
     }
 
+    private static void AppendSddArtifactConsistency(
+        StringBuilder report,
+        SddArtifactConsistencyAnalysis analysis)
+    {
+        report.AppendLine("## Spec Kit status and evidence consistency");
+        report.AppendLine();
+        report.AppendLine($"- Feature directories checked: {analysis.FeatureDirectoryCount}; candidates: {analysis.CandidateCount}; features without comparable status/task/evidence data: {analysis.FeaturesSkipped}.");
+        report.AppendLine("- These are metadata consistency candidates. Acceptance-evidence results do not prove that their commands ran or that implementation is complete.");
+        report.AppendLine($"- Skipped feature diagnostics emitted: {analysis.SkippedFeatures.Count}; omitted by the sample limit: {analysis.OmittedSkippedFeatureCount}.");
+        foreach (var skipped in analysis.SkippedFeatures)
+            report.AppendLine($"- Skipped feature `{Escape(skipped.Path)}`: {Escape(skipped.Code)}.");
+        foreach (var candidate in analysis.Candidates)
+        {
+            report.AppendLine($"- {Escape(candidate.Code)} `{Escape(candidate.Path)}`: declared `{Escape(candidate.DeclaredStatus)}`; tasks checked {candidate.CompletedTaskCount}/{candidate.TaskCount}; evidence entries passed {candidate.PassedEvidenceTaskCount}/{candidate.EvidenceTaskCount}.");
+        }
+        if (analysis.CandidateCount == 0)
+            report.AppendLine("No task/evidence contradiction matched the supported status rules.");
+        if (analysis.OmittedCandidateCount > 0)
+            report.AppendLine($"- {analysis.OmittedCandidateCount} status consistency candidates omitted by the sample limit.");
+        if (analysis.OmittedSkippedFeatureCount > 0)
+            report.AppendLine($"- {analysis.OmittedSkippedFeatureCount} skipped feature diagnostics omitted by the sample limit.");
+        report.AppendLine();
+    }
+
     private static void AppendLanguageCoverage(StringBuilder report, IReadOnlyList<LanguageCoverageInfo> languages)
     {
         report.AppendLine("## Language coverage");
@@ -160,6 +265,12 @@ public static class MarkdownReport
             report.AppendLine($"- `{Escape(project.Path)}` — {frameworks}; legacy .NET Framework: {YesNo(project.IsLegacyFramework)}{languages}");
             foreach (var reference in project.ProjectReferences)
                 report.AppendLine($"  - ProjectReference: `{Escape(reference)}`");
+            foreach (var reference in project.AssemblyReferences)
+            {
+                report.AppendLine($"  - Assembly Reference: `{Escape(reference.Include)}`");
+                if (reference.HintPath is not null)
+                    report.AppendLine($"    - HintPath: `{Escape(reference.HintPath)}` (static metadata; existence and configuration selection are not verified)");
+            }
             if (project.ReadError is not null)
                 report.AppendLine($"  - Project XML could not be read: {Escape(project.ReadError)}");
         }
@@ -181,6 +292,8 @@ public static class MarkdownReport
         foreach (var project in projects)
         {
             report.AppendLine($"- `{Escape(project.Path)}`; MFC setting detected: {YesNo(project.HasMfcSignal)}; CLR support detected: {YesNo(project.HasClrSupport)}");
+            if (project.TargetName is not null)
+                report.AppendLine($"  - Target assembly name: `{Escape(project.TargetName)}` (static project metadata)");
             if (project.TargetFrameworks.Count > 0)
                 report.AppendLine($"  - Target/platform versions: {string.Join(", ", project.TargetFrameworks.Select(Escape))}");
             if (project.PlatformToolsets.Count > 0)
@@ -343,7 +456,7 @@ public static class MarkdownReport
         if (analysis.NativeFlow is { ScannedFileCount: > 0 } nativeFlow)
         {
             report.AppendLine();
-            report.AppendLine("### Native flow candidates");
+            report.AppendLine("### Native and interop flow candidates");
             report.AppendLine();
             report.AppendLine($"- Relations: {nativeFlow.RelationCount}; unresolved: {nativeFlow.UnresolvedCount}; ambiguous: {nativeFlow.AmbiguousCount}; omitted: {nativeFlow.OmittedCount}");
             foreach (var limit in nativeFlow.EvidenceLimits)
@@ -375,6 +488,36 @@ public static class MarkdownReport
         report.AppendLine($"- Analysis level: {Escape(analysis.EvidenceLevel)}");
         report.AppendLine($"- Source files scanned: {analysis.ScannedFileCount}; declarations: {analysis.DeclarationCount}; module relationships: {analysis.ModuleRelationshipCount}; call relationships: {analysis.CallRelationshipCount}");
         foreach (var limit in analysis.EvidenceLimits) report.AppendLine($"- Evidence limit: {Escape(limit)}");
+        if (analysis.ReactSupport.ProjectCount > 0)
+        {
+            report.AppendLine();
+            report.AppendLine("### React project and UI evidence");
+            report.AppendLine();
+            foreach (var project in analysis.ReactSupport.Projects)
+                report.AppendLine($"- React project `{Escape(project.Name)}` declared version `{Escape(project.Version ?? "unknown")}` in `{Escape(project.ManifestPath)}`.");
+            if (analysis.ReactSupport.OmittedProjectCount > 0)
+                report.AppendLine($"- {analysis.ReactSupport.OmittedProjectCount} React project manifests omitted by the sample limit.");
+            if (analysis.ReactSupport.CandidateAnalysisStatus == "not-requested")
+            {
+                report.AppendLine("- React source candidate analysis was not requested; function component and hook-call counts are unavailable. Run `inspect --typescript-syntax` to request parser-backed candidates.");
+            }
+            else if (analysis.ReactSupport.CandidateAnalysisStatus is "verified" or "partial")
+            {
+                report.AppendLine($"- React candidate analysis status: {Escape(analysis.ReactSupport.CandidateAnalysisStatus)}; function component candidates: {analysis.ReactSupport.ComponentCount}; hook-call candidates: {analysis.ReactSupport.HookCallCount}. These are syntax evidence and do not prove runtime use.");
+            }
+            else
+            {
+                report.AppendLine($"- React candidate analysis status: {Escape(analysis.ReactSupport.CandidateAnalysisStatus)}; function component and hook-call candidate counts are unavailable.");
+            }
+            foreach (var candidate in analysis.ReactSupport.Components)
+                report.AppendLine($"- React {Escape(candidate.Kind)} `{Escape(candidate.Name)}`: `{Escape(candidate.Path)}:{candidate.Line}:{candidate.Column}`.");
+            if (analysis.ReactSupport.OmittedComponentCount > 0)
+                report.AppendLine($"- {analysis.ReactSupport.OmittedComponentCount} React component candidates omitted by the sample limit.");
+            foreach (var candidate in analysis.ReactSupport.HookCalls)
+                report.AppendLine($"- React {Escape(candidate.Kind)} `{Escape(candidate.Name)}`: `{Escape(candidate.Path)}:{candidate.Line}:{candidate.Column}`.");
+            if (analysis.ReactSupport.OmittedHookCallCount > 0)
+                report.AppendLine($"- {analysis.ReactSupport.OmittedHookCallCount} React hook-call candidates omitted by the sample limit.");
+        }
         report.AppendLine();
         report.AppendLine("### Declarations");
         report.AppendLine();
@@ -399,8 +542,41 @@ public static class MarkdownReport
         if (analysis.CallRelationshipCount == 0) report.AppendLine("No supported call relationships found.");
         if (analysis.OmittedCallRelationshipCount > 0) report.AppendLine($"- {analysis.OmittedCallRelationshipCount} call relationships omitted by the sample limit.");
         foreach (var issue in analysis.Issues)
-            report.AppendLine($"- Analysis issue `{Escape(issue.Path)}`: {Escape(issue.Code)}");
+        {
+            var label = issue.EvidenceKind == "SyntaxHeuristic"
+                ? "Syntax heuristic (not compiler-verified)"
+                : "Analysis issue";
+            report.AppendLine($"- {label} `{Escape(issue.Path)}`: {Escape(issue.Code)}");
+        }
         if (analysis.OmittedIssueCount > 0) report.AppendLine($"- {analysis.OmittedIssueCount} analysis issues omitted by the sample limit.");
+        if (analysis.SyntaxVerification is { } verification)
+        {
+            report.AppendLine();
+            report.AppendLine("### Optional TypeScript parser verification");
+            report.AppendLine();
+            report.AppendLine($"- Status: {Escape(verification.Status)}; files checked: {verification.FileCount}; parser diagnostics: {verification.DiagnosticCount}.");
+            report.AppendLine("- This explicit mode loads the resolved local TypeScript parser through Node.js; it checks syntax only and does not type-check, build, or execute project source.");
+            foreach (var parser in verification.Parsers)
+                report.AppendLine($"- Parser: {Escape(parser.Name)} {Escape(parser.Version)} at `{Escape(parser.Path)}`.");
+            foreach (var file in verification.Files)
+                report.AppendLine($"- File `{Escape(file.Path)}`: {Escape(file.Status)}" + (file.Message is null ? string.Empty : $" ({Escape(file.Message)})"));
+            if (verification.OmittedFileCount > 0)
+                report.AppendLine($"- {verification.OmittedFileCount} file statuses omitted by the sample limit.");
+            foreach (var diagnostic in verification.Diagnostics)
+            {
+                var location = diagnostic.Line is null ? string.Empty : $":{diagnostic.Line}:{diagnostic.Column ?? 1}";
+                report.AppendLine($"- Parser diagnostic `{diagnostic.Code}` `{Escape(diagnostic.Path)}{location}`: {Escape(diagnostic.Message)}");
+            }
+            if (verification.DiagnosticCount == 0) report.AppendLine("No parser syntax errors found in verified files.");
+            if (verification.OmittedDiagnosticCount > 0)
+                report.AppendLine($"- {verification.OmittedDiagnosticCount} parser diagnostics omitted by the sample limit.");
+            foreach (var finding in verification.HeuristicFindings)
+                report.AppendLine($"- Heuristic finding (not a compiler diagnostic) `{Escape(finding.Path)}`: {Escape(finding.Code)}");
+            if (verification.OmittedHeuristicFindingCount > 0)
+                report.AppendLine($"- {verification.OmittedHeuristicFindingCount} heuristic findings omitted by the sample limit.");
+            if (verification.Message is not null)
+                report.AppendLine($"- Verification note: {Escape(verification.Message)}");
+        }
         report.AppendLine();
     }
 

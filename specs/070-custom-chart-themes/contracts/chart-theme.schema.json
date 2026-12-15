@@ -26,7 +26,10 @@
         "inputOutput": { "$ref": "#/$defs/shapeColors" },
         "person": { "$ref": "#/$defs/shapeColors" },
         "cloud": { "$ref": "#/$defs/shapeColors" },
-        "end": { "$ref": "#/$defs/shapeColors" }
+        "end": { "$ref": "#/$defs/shapeColors" },
+        "hexagon": { "$ref": "#/$defs/shapeColors" },
+        "triangle": { "$ref": "#/$defs/shapeColors" },
+        "trapezoid": { "$ref": "#/$defs/shapeColors" }
       }
     }
   },

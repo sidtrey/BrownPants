@@ -150,8 +150,10 @@ public static class CSharpSemanticAnalyzer
             throw new ArgumentException("A control-flow source path and exact method symbol must be supplied together.");
         MethodControlFlowSnapshot? requestedControlFlow = null;
 
-        void AddResolvedCall(CSharpResolvedCall call)
+        string? entryPoint = null;
+        void AddResolvedCall(CSharpResolvedCall call, IMethodSymbol target)
         {
+            call = call with { Signals = ChartSignalDetector.Detect(target, call.Caller == entryPoint) };
             AddSample(resolvedCalls, call, sampleLimit);
             if (impactGraphCalls.Count < impactGraphEdgeLimit)
                 impactGraphCalls.Add(call);
@@ -167,6 +169,7 @@ public static class CSharpSemanticAnalyzer
             if (!seenProjects.Add(NormalizeProjectPath(projectPath))) continue;
 
             projectsLoaded++;
+            entryPoint = compilation.GetEntryPoint(default) is { } entry ? ResolvedTarget(entry, repositoryRoot) : null;
             foreach (var diagnostic in compilation.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error))
             {
                 compilerErrorCount++;
@@ -290,7 +293,7 @@ public static class CSharpSemanticAnalyzer
                                     ResolvedTarget(target, repositoryRoot), targetLocation.Location is not null ? targetLocation.Path : null,
                                     targetLocation.Location?.GetLineSpan().StartLinePosition.Line + 1, "delegate",
                                     ResolvedTarget(target.OriginalDefinition, repositoryRoot),
-                                    invocationLocation.StartLinePosition.Character + 1));
+                                    invocationLocation.StartLinePosition.Character + 1), target);
                             }
                             else
                             {
@@ -320,7 +323,7 @@ public static class CSharpSemanticAnalyzer
                             sourceLocation.Location is not null ? sourceLocation.Path : null,
                             sourceLocation.Location?.GetLineSpan().StartLinePosition.Line + 1, "method",
                             ResolvedTarget(method.OriginalDefinition, repositoryRoot),
-                            invocationNode.GetLocation().GetLineSpan().StartLinePosition.Character + 1));
+                            invocationNode.GetLocation().GetLineSpan().StartLinePosition.Character + 1), method);
                     }
                     else
                     {
@@ -357,7 +360,7 @@ public static class CSharpSemanticAnalyzer
                             ResolvedTarget(method, repositoryRoot), sourceLocation.Path,
                             sourceLocation.Location?.GetLineSpan().StartLinePosition.Line + 1, "constructor",
                             ResolvedTarget(method.OriginalDefinition, repositoryRoot),
-                            constructionNode.GetLocation().GetLineSpan().StartLinePosition.Character + 1));
+                            constructionNode.GetLocation().GetLineSpan().StartLinePosition.Character + 1), method);
                     }
                     else
                     {

@@ -14,11 +14,13 @@ public static class PullRequestPreviewCommand
         string? target = null;
         string? outputPath = null;
         var overwrite = false;
+        var compare = false;
+        string? checks = null;
 
         for (var index = 0; index < args.Length; index++)
         {
             var argument = args[index];
-            if (argument is "--feature" or "--repository" or "--source" or "--target" or "--output")
+            if (argument is "--feature" or "--repository" or "--source" or "--target" or "--output" or "--checks")
             {
                 if (++index >= args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                 {
@@ -33,9 +35,11 @@ public static class PullRequestPreviewCommand
                     case "--source": source = value; break;
                     case "--target": target = value; break;
                     case "--output": outputPath = value; break;
+                    case "--checks": checks = value; break;
                 }
             }
             else if (argument == "--overwrite") overwrite = true;
+            else if (argument == "--compare") compare = true;
             else if (argument.StartsWith("-", StringComparison.Ordinal))
             {
                 error.WriteLine($"Unknown pull request preview option '{argument}'.");
@@ -71,6 +75,8 @@ public static class PullRequestPreviewCommand
                 throw new ArgumentException("Source and target branches must be different.");
             var root = Path.GetFullPath(repositoryRoot);
             var preview = PullRequestPreviewAnalyzer.Analyze(root, feature, source, target, destinationRepository);
+            if (compare || checks is not null)
+                preview = PullRequestChecks.Attach(preview, root, checks, compare);
             var rendered = PullRequestPreviewRenderer.Render(preview);
             if (outputPath is null) output.Write(rendered);
             else
@@ -89,7 +95,8 @@ public static class PullRequestPreviewCommand
             }
             return preview.IsComplete ? 0 : 1;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
+            or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or InvalidDataException)
         {
             error.WriteLine($"Unable to create PR preview: {exception.Message}");
             return 1;

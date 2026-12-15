@@ -11,6 +11,46 @@ public sealed class PullRequestPreviewCommandTests : IDisposable
     private const string Feature = "specs/feature-a";
 
     [Fact]
+    public void Preview_SeparatesRecordedChecksAndRejectsStaleCriteria()
+    {
+        WriteFixture();
+        var criteria = File.ReadAllText(Path.Combine(_root, Feature, "acceptance-criteria.sha256")).Split(' ')[0];
+        void Record(string digest, string manual)
+        {
+            var checks = new[] { "unit", "integration", "manual" }.Select(kind => new
+            {
+                kind,
+                result = kind == "manual" ? manual : "passed",
+                instruction = kind == "manual" ? "Open the review and check the labels" : "Run the fixture",
+                criterionIds = new[] { "AC-001" }, changedPaths = new[] { "src/A.cs" },
+                evidencePath = Feature + "/evidence.txt",
+                buildUrl = "https://example.invalid/build/12"
+            });
+            File.WriteAllText(Path.Combine(_root, "checks.json"), JsonSerializer.Serialize(new
+                { schemaVersion = 1, criteriaDigest = digest, checks }));
+        }
+        var args = new[] { "pr", "preview", _root, "--feature", Feature, "--repository", "example/repo",
+            "--source", "feature/work", "--target", "main", "--checks", "checks.json" };
+        Record(criteria, "pending");
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.Equal(1, Program.Run(args, output, error));
+        var preview = PullRequestPreviewRenderer.Read(output.ToString());
+        Assert.True(preview.IntegrityValid);
+        Assert.Contains("### Unit tests", preview.Body, StringComparison.Ordinal);
+        Assert.Contains("### Integration tests", preview.Body, StringComparison.Ordinal);
+        Assert.Contains("### Hands-on and UI checks", preview.Body, StringComparison.Ordinal);
+        Assert.Contains("manual check pending", preview.Body, StringComparison.Ordinal);
+        Assert.Contains("[Recorded build](https://example.invalid/build/12)", preview.Body, StringComparison.Ordinal);
+        Assert.False(PullRequestPreviewRenderer.Read(output.ToString().Replace("src/A.cs", "src/B.cs", StringComparison.Ordinal)).IntegrityValid);
+        Record(criteria, "passed");
+        Assert.Equal(0, Program.Run(args, TextWriter.Null, error));
+        Record(new string('0', 64), "passed");
+        Assert.Equal(1, Program.Run(args, TextWriter.Null, error));
+        Assert.Contains("digest does not match", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Program_PreviewWorksWithoutAzureConfigurationOrCredentials()
     {
         WriteFixture();

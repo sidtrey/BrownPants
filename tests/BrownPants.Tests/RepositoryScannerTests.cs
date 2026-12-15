@@ -11,6 +11,62 @@ public sealed class RepositoryScannerTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "brownpants-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void Scan_ResolvesWorkspaceMembersAgainstTheirOwningFilesWithoutOpeningExternalRoots()
+    {
+        Write("src/App/App.csproj", "<Project />");
+        Write("src/App.sln", """
+            Microsoft Visual Studio Solution File, Format Version 12.00
+            Project("{id}") = "App", "App\App.csproj", "{app}"
+            EndProject
+            """);
+        Write("filters/only.slnf", """{"solution":{"path":"../src/App.sln","projects":["App\\App.csproj"]}}""");
+        Write("App.slnx", """<Solution><Folder Name="/src/"><Project Path="src/App/App.csproj"/></Folder></Solution>""");
+        Write("editors/team.code-workspace", """
+            {
+              // Keep IDE metadata out of the inventory.
+              "settings":{"password":"private-setting"},
+              "folders":[{"path":"../src"},{"path":"../bin"},{"path":"../../private-external"},
+                {"uri":"vscode-remote://private-remote"},{"path":"C:\\private-absolute"},],
+            }
+            """);
+        Write("bin/hidden.cs", "");
+        var inventory = RepositoryScanner.Scan(_root);
+        var workspaces = inventory.DeveloperWorkspaces.Workspaces;
+        Assert.Equal(4, workspaces.Count);
+        Assert.All(workspaces, workspace => Assert.Equal("parsed", workspace.Status));
+        Assert.All(workspaces.Where(item => item.Kind.StartsWith("Visual Studio", StringComparison.Ordinal)), item =>
+        {
+            var project = Assert.Single(item.Members, member => member.Kind == "project");
+            Assert.Equal("src/App/App.csproj", project.Path);
+            Assert.Equal("discovered", project.Status);
+        });
+        var editor = Assert.Single(workspaces, item => item.Kind == "VS Code workspace");
+        Assert.Equal(["discovered", "not-in-inventory", "outside-root", "unsupported-uri", "external-or-unsupported"],
+            editor.Members.Select(item => item.Status));
+        Assert.Contains("editors/team.code-workspace", inventory.ProjectMarkers);
+        var markdown = MarkdownReport.Render(inventory);
+        Assert.Contains("## Developer workspaces", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-", System.Text.Json.JsonSerializer.Serialize(inventory.DeveloperWorkspaces), StringComparison.Ordinal);
+        Assert.Equal(markdown, MarkdownReport.Render(RepositoryScanner.Scan(_root)));
+    }
+
+    [Fact]
+    public void Scan_ReportsWorkspaceLimitsAndRejectsExternalXmlEntities()
+    {
+        Write("a.code-workspace", """{"folders":[{"path":"."},{"path":"src"}]}""");
+        Write("b.slnx", """<!DOCTYPE Solution [<!ENTITY ext SYSTEM "file:///never-read">]><Solution>&ext;</Solution>""");
+        Write("c.slnf", "{}");
+        Write("d.sln", new string('x', 1_048_577));
+        var all = RepositoryScanner.Scan(_root).DeveloperWorkspaces;
+        Assert.Equal(["parsed", "invalid-metadata", "invalid-metadata", "file-limit"],
+            all.Workspaces.Select(item => item.Status));
+        var bounded = RepositoryScanner.Scan(_root, sampleLimit: 1).DeveloperWorkspaces;
+        Assert.Equal(3, bounded.OmittedFileCount);
+        Assert.Equal(1, Assert.Single(bounded.Workspaces).OmittedMemberCount);
+    }
+
+    [Fact]
     public void Help_DescribesWorkflowNeutralPurpose()
     {
         using var output = new StringWriter();
@@ -24,6 +80,7 @@ public sealed class RepositoryScannerTests : IDisposable
 
     [Theory]
     [InlineData("inspect", "--help", "--semantic")]
+    [InlineData("inspect", "--help", "--typescript-syntax")]
     [InlineData("investigate", "-h", "--clue")]
     [InlineData("impact", "--help", "--changed")]
     [InlineData("evidence", "--help", "candidate")]
@@ -74,10 +131,13 @@ public sealed class RepositoryScannerTests : IDisposable
         Write("src/A.cs", "class A {}");
         Write("obj/Generated.cs", "class Generated {}");
         Write(".git/config", "internal");
+        Write(".local/verification.ts", "const localOnly = true;");
 
         var files = RepositoryScanner.DiscoverFiles(_root);
 
         Assert.Equal(new[] { "src/A.cs", "src/z.cs" }, files);
+        Assert.DoesNotContain(files, path => path.StartsWith(".local/", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(new[] { "verification.ts" }, RepositoryScanner.DiscoverFiles(Path.Combine(_root, ".local")));
     }
 
     [Fact]
@@ -90,6 +150,7 @@ public sealed class RepositoryScannerTests : IDisposable
         Write("obj/project.assets.json", "generated");
         Write("coverage/summary.json", "generated");
         Write("artifacts/tool.nupkg", "generated");
+        Write(".validation/build/FullMetalFile.API.dll", "generated");
         Write("tests/fixtures/result.json", "authored fixture");
         Write("src/App.cs", "class App { }");
         var before = Directory.GetFiles(_root, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal).ToArray();
@@ -108,6 +169,7 @@ public sealed class RepositoryScannerTests : IDisposable
         Assert.DoesNotContain(files, path => path.StartsWith("bin/", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(files, path => path.StartsWith("obj/", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(files, path => path.StartsWith("coverage/", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(files, path => path.StartsWith(".validation/", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(before, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal).ToArray());
 
         var selectedResultsRoot = RepositoryScanner.DiscoverFiles(Path.Combine(_root, "TestResults"));
@@ -328,6 +390,77 @@ public sealed class RepositoryScannerTests : IDisposable
         Assert.Contains("## SDD workflows", MarkdownReport.Render(inventory));
         Assert.Contains("### OpenSpec", MarkdownReport.Render(inventory));
         Assert.Contains("4 additional artifacts omitted by the sample limit", MarkdownReport.Render(inventory));
+    }
+
+    [Fact]
+    public void Scan_ReportsBoundedSourceWorkMarkersWithoutSourceText()
+    {
+        Write("src/z.cs", "// HACK: later\nvar text = \"XXX candidate\";\nvar TODOList = 1; var FIXME2 = 2;");
+        Write("src/a.ts", "// todo first FIXME second\n// fixme third\n");
+        Write("README.md", "TODO documentation marker");
+        Write("obj/Generated.cs", "// TODO generated marker");
+
+        var inventory = RepositoryScanner.Scan(_root, sampleLimit: 2);
+        var analysis = inventory.WorkMarkers;
+
+        Assert.Equal(2, analysis.SourceFilesScanned);
+        Assert.Equal(5, analysis.MarkerCount);
+        Assert.Equal(3, analysis.OmittedMarkerCount);
+        Assert.Equal(new[] { "src/a.ts", "src/a.ts" }, analysis.Markers.Select(marker => marker.Path));
+        Assert.Equal(new[] { "TODO", "FIXME" }, analysis.Markers.Select(marker => marker.Kind));
+        Assert.Equal(new[] { 1, 1 }, analysis.Markers.Select(marker => marker.Line));
+
+        var markdown = MarkdownReport.Render(inventory);
+        Assert.Contains("## Source work markers", markdown);
+        Assert.Contains("`TODO` [Unclassified] `src/a.ts:1:4`", markdown);
+        Assert.Contains("3 marker locations omitted", markdown);
+        Assert.DoesNotContain("TODO documentation marker", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("later", markdown, StringComparison.Ordinal);
+
+        using var json = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(inventory));
+        var jsonMarkers = json.RootElement.GetProperty("WorkMarkers");
+        Assert.Equal(5, jsonMarkers.GetProperty("MarkerCount").GetInt32());
+        Assert.Equal("Unclassified", jsonMarkers.GetProperty("Markers")[0].GetProperty("Context").GetString());
+        Assert.Equal(markdown, MarkdownReport.Render(RepositoryScanner.Scan(_root, sampleLimit: 2)));
+    }
+
+    [Fact]
+    public void WorkMarkers_ClassifyCSharpSyntaxAndLeaveOtherLanguagesUnclassified()
+    {
+        Write("src/context.cs", "/// TODO xml docs\n// FIXME comment\nclass Context { const string normal = \"HACK\"; const string raw = \"\"\"XXX raw\"\"\"; string value = $\"TODO {TODO}\"; void M() { TODO; } }");
+        Write("src/context.ts", "// TODO typescript comment");
+        Write("src/broken.cs", "// TODO in malformed C#\nclass { string value = \"unfinished");
+
+        var analysis = RepositoryScanner.Scan(_root, sampleLimit: 20).WorkMarkers;
+
+        Assert.Equal(9, analysis.MarkerCount);
+        Assert.Equal("Comment", Assert.Single(analysis.Markers, marker => marker.Path == "src/broken.cs").Context);
+        var csharpContexts = analysis.Markers.Where(marker => marker.Path == "src/context.cs").Select(marker => marker.Context);
+        Assert.Equal(new[] { "Comment", "Comment", "StringLiteral", "StringLiteral", "StringLiteral", "Code", "Code" }, csharpContexts);
+        Assert.Equal("Unclassified", Assert.Single(analysis.Markers, marker => marker.Path == "src/context.ts").Context);
+
+        var markdown = MarkdownReport.Render(RepositoryScanner.Scan(_root, sampleLimit: 20));
+        using var json = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(RepositoryScanner.Scan(_root, sampleLimit: 20)));
+        var jsonMarkers = json.RootElement.GetProperty("WorkMarkers").GetProperty("Markers").EnumerateArray().ToArray();
+        Assert.Equal(analysis.Markers.Select(marker => marker.Context), jsonMarkers.Select(marker => marker.GetProperty("Context").GetString()));
+        Assert.Contains("syntax contexts are source evidence only", markdown, StringComparison.Ordinal);
+        Assert.Contains("[StringLiteral]", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WorkMarkerAnalyzer_SkipsFilesOverThePerFileOrRemainingAggregateLimit()
+    {
+        Write("src/first.cs", "// TODO test");
+        Write("src/second.cs", "// FIXME second");
+        var sourcePaths = RepositoryScanner.DiscoverFiles(_root);
+
+        var analysis = WorkMarkerAnalyzer.Analyze(_root, sourcePaths, sampleLimit: 10, maximumFileBytes: 20, maximumAggregateBytes: 12);
+
+        Assert.Equal(1, analysis.SourceFilesScanned);
+        Assert.Equal(1, analysis.FilesSkipped);
+        Assert.Equal(12, analysis.BytesScanned);
+        Assert.Equal(1, analysis.MarkerCount);
+        Assert.Equal("TODO", Assert.Single(analysis.Markers).Kind);
     }
 
     [Fact]
@@ -1104,6 +1237,121 @@ public sealed class RepositoryScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_ConnectsLegacyCSharpHintPathToReferencedCppCliWrapperAndNativeCall()
+    {
+        Write("consumer/LegacyConsumer.csproj", """
+            <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+              <PropertyGroup><TargetFrameworkVersion>v4.0</TargetFrameworkVersion></PropertyGroup>
+              <ItemGroup>
+                <Reference Include="StlClrLibrary, Version=1.0.0.0, Culture=neutral, processorArchitecture=x86">
+                  <HintPath>..\Bridge\debug\StlClrLibrary.dll</HintPath>
+                </Reference>
+              </ItemGroup>
+            </Project>
+            """);
+        Write("consumer/LegacyConsumer.cs", """
+            namespace StlClr_Sample
+            {
+                public sealed class LegacyConsumer
+                {
+                    public void Sort()
+                    {
+                        StlClrLibrary.Tools tools = new StlClrLibrary.Tools();
+                        tools.BubbleSortNative();
+                    }
+                }
+            }
+            """);
+        Write("Bridge/StlClrLibrary.vcxproj", """
+            <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+              <PropertyGroup><CLRSupport>true</CLRSupport><TargetName>StlClrLibrary</TargetName></PropertyGroup>
+            </Project>
+            """);
+        Write("Bridge/StlClrLibrary.cpp", """
+            namespace Native { void BubbleSort(); } void Native::BubbleSort() {}
+            namespace StlClrLibrary
+            {
+                public ref class Tools
+                {
+                public:
+                    void BubbleSortNative()
+                    {
+                        Native::BubbleSort();
+                    }
+                };
+            }
+            """);
+
+        var inventory = RepositoryScanner.Scan(_root, sampleLimit: 100);
+        var project = Assert.Single(inventory.DotNetProjects);
+        var reference = Assert.Single(project.AssemblyReferences);
+        Assert.StartsWith("StlClrLibrary,", reference.Include, StringComparison.Ordinal);
+        Assert.Equal("..\\Bridge\\debug\\StlClrLibrary.dll", reference.HintPath);
+        Assert.Equal("StlClrLibrary", Assert.Single(inventory.NativeProjects).TargetName);
+
+        var consumer = Assert.Single(inventory.ArchitecturePatterns.NativeFlow!.Relations, item =>
+            item.Kind == "csharp-cppcli-call");
+        Assert.Equal("candidate", consumer.Status);
+        Assert.Equal("consumer/LegacyConsumer.cs", consumer.SourcePath);
+        Assert.Equal(8, consumer.SourceLine);
+        Assert.Equal("StlClrLibrary::Tools::BubbleSortNative", consumer.TargetSymbol);
+        Assert.Equal("Bridge/StlClrLibrary.cpp", consumer.TargetPath);
+        Assert.Equal(7, consumer.TargetLine);
+        Assert.Contains("HintPath", consumer.Evidence, StringComparison.Ordinal);
+
+        var nativeCall = Assert.Single(inventory.ArchitecturePatterns.NativeFlow.Relations, item =>
+            item.Kind == "qualified-native-call");
+        Assert.Equal("StlClrLibrary::Tools::BubbleSortNative", nativeCall.SourceSymbol);
+        Assert.Equal("Native::BubbleSort", nativeCall.TargetSymbol);
+        Assert.Equal(9, nativeCall.SourceLine);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(inventory),
+            System.Text.Json.JsonSerializer.Serialize(RepositoryScanner.Scan(_root, sampleLimit: 100)));
+    }
+
+    [Fact]
+    public void Scan_KeepsReferencedWrapperAmbiguousAndIgnoresUnreferencedSameNameDecoy()
+    {
+        Write("consumer/App.csproj", "<Project><ItemGroup><Reference Include=\"Bridge\"><HintPath>..\\bridge\\Bridge.dll</HintPath></Reference></ItemGroup></Project>");
+        Write("consumer/App.cs", "public class App { public void Run() { Bridge.Tools tools = new Bridge.Tools(); tools.Go(); } }");
+        Write("bridge/Bridge.vcxproj", "<Project><PropertyGroup><CLRSupport>true</CLRSupport><TargetName>Bridge</TargetName></PropertyGroup></Project>");
+        Write("bridge/One.cpp", "namespace Bridge { public ref class Tools { public: void Go() {} }; }");
+        Write("bridge/Two.cpp", "namespace Bridge { public ref class Tools { public: void Go() {} }; }");
+        Write("other/Decoy.vcxproj", "<Project><PropertyGroup><CLRSupport>true</CLRSupport><TargetName>Decoy</TargetName></PropertyGroup></Project>");
+        Write("other/Decoy.cpp", "namespace Bridge { public ref class Tools { public: void Go() {} }; }");
+
+        var inventory = RepositoryScanner.Scan(_root, sampleLimit: 100);
+        var relation = Assert.Single(inventory.ArchitecturePatterns.NativeFlow!.Relations,
+            item => item.Kind == "csharp-cppcli-call");
+
+        Assert.Equal("ambiguous", relation.Status);
+        Assert.Equal(2, relation.CandidateTargetCount);
+        Assert.Equal(new[] { "bridge/One.cpp", "bridge/Two.cpp" },
+            (relation.CandidateTargets ?? Array.Empty<NativeFlowTarget>()).Select(target => target.Path).Order(StringComparer.Ordinal));
+
+        Write("consumer/App.csproj", "<Project><ItemGroup><Reference Include=\"Other\"><HintPath>..\\other\\Other.dll</HintPath></Reference></ItemGroup></Project>");
+        var unreferenced = RepositoryScanner.Scan(_root, sampleLimit: 100);
+        Assert.DoesNotContain(unreferenced.ArchitecturePatterns.NativeFlow!.Relations,
+            item => item.Kind == "csharp-cppcli-call");
+    }
+
+    [Fact]
+    public void Scan_DoesNotFollowHintPathOutsideRepository()
+    {
+        Write("consumer/App.csproj", "<Project><ItemGroup><Reference Include=\"Bridge\"><HintPath>..\\..\\outside\\Bridge.dll</HintPath></Reference></ItemGroup></Project>");
+        Write("consumer/App.cs", "public class App { public void Run() { Bridge.Tools tools = new Bridge.Tools(); tools.Go(); } }");
+        Write("bridge/Bridge.vcxproj", "<Project><PropertyGroup><CLRSupport>true</CLRSupport><TargetName>Bridge</TargetName></PropertyGroup></Project>");
+        Write("bridge/Bridge.cpp", "namespace Bridge { public ref class Tools { public: void Go() {} }; }");
+
+        var inventory = RepositoryScanner.Scan(_root, sampleLimit: 100);
+
+        Assert.Equal("..\\..\\outside\\Bridge.dll", Assert.Single(inventory.DotNetProjects).AssemblyReferences[0].HintPath);
+        var relation = Assert.Single(inventory.ArchitecturePatterns.NativeFlow!.Relations,
+            item => item.Kind == "csharp-cppcli-call");
+        Assert.Equal("unresolved", relation.Status);
+        Assert.Contains("was not read", relation.Evidence, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Scan_ParsesVisualBasicLegacySourceWithRoslyn()
     {
         Write("LegacyVB/App.vbproj", "<Project xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup></Project>");
@@ -1449,7 +1697,7 @@ public sealed class RepositoryScannerTests : IDisposable
         Assert.Equal(filesBefore, Directory.GetFiles(_root, "*", SearchOption.AllDirectories).OrderBy(path => path).ToArray());
 
         var markdown = MarkdownReport.Render(inventory);
-        Assert.Contains("Native flow candidates", markdown);
+        Assert.Contains("Native and interop flow candidates", markdown);
         Assert.Contains("ID_RUN", markdown);
         Assert.Contains("ambiguous", markdown, StringComparison.OrdinalIgnoreCase);
 
@@ -1484,7 +1732,7 @@ public sealed class RepositoryScannerTests : IDisposable
         var inventory = RepositoryScanner.Scan(_root);
 
         Assert.Equal(0, inventory.ArchitecturePatterns.NativeFlow?.ScannedFileCount);
-        Assert.DoesNotContain("Native flow candidates", MarkdownReport.Render(inventory), StringComparison.Ordinal);
+        Assert.DoesNotContain("Native and interop flow candidates", MarkdownReport.Render(inventory), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1893,8 +2141,10 @@ public sealed class RepositoryScannerTests : IDisposable
         Write("src/module.js", ToCrLf("function first() { return 1; }\nfunction second() { return first(); }\nconst sample = `templateFake()`;\n"));
         Write("src/broken.js", "/* unterminated function hidden() {}\n");
         Write("src/unbalanced.ts", "export function incomplete(value: string\n");
+        Write("package.json", "{");
 
-        var analysis = RepositoryScanner.Scan(_root).JavaScriptTypeScript;
+        var inventory = RepositoryScanner.Scan(_root);
+        var analysis = inventory.JavaScriptTypeScript;
 
         Assert.Contains(analysis.Declarations, item => item.Name == "first" && item.Line == 1 && item.Column == 10);
         Assert.Contains(analysis.Declarations, item => item.Name == "second" && item.Line == 2 && item.Column == 10);
@@ -1904,6 +2154,18 @@ public sealed class RepositoryScannerTests : IDisposable
         Assert.DoesNotContain(analysis.Declarations, item => item.Name == "hidden");
         Assert.Contains(analysis.Issues, item => item.Path == "src/broken.js" && item.Code == "UnterminatedBlockComment");
         Assert.Contains(analysis.Issues, item => item.Path == "src/unbalanced.ts" && item.Code == "UnbalancedDelimiter");
+
+        var report = MarkdownReport.Render(inventory);
+        Assert.Contains("Syntax heuristic (not compiler-verified) `src/unbalanced.ts`: UnbalancedDelimiter", report);
+        Assert.Contains("Analysis issue `package.json`: InvalidPackageJson", report);
+        Assert.DoesNotContain("Analysis issue `src/unbalanced.ts`", report);
+
+        using var json = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(inventory));
+        var issues = json.RootElement.GetProperty("JavaScriptTypeScript").GetProperty("Issues").EnumerateArray().ToArray();
+        var syntaxFinding = Assert.Single(issues, issue => issue.GetProperty("Path").GetString() == "src/unbalanced.ts");
+        Assert.Equal("SyntaxHeuristic", syntaxFinding.GetProperty("EvidenceKind").GetString());
+        var metadataFinding = Assert.Single(issues, issue => issue.GetProperty("Path").GetString() == "package.json");
+        Assert.Equal("Analysis", metadataFinding.GetProperty("EvidenceKind").GetString());
     }
 
     [Fact]

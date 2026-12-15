@@ -10,22 +10,23 @@ public static class RepositoryScanner
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".hg", ".svn", ".vs", ".idea", "bin", "obj", "TestResults", "test-results", "testresults", "node_modules",
+        ".git", ".hg", ".svn", ".vs", ".idea", ".local", "bin", "obj", "TestResults", "test-results", "testresults", "node_modules",
         "coverage", "dist", "target", "artifacts", ".tools", "venv", ".venv", ".tox", "__pycache__",
         ".gradle", ".next", ".nuxt", ".terraform", ".dart_tool", ".build", "Pods", "__pypackages__",
         ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache", "bower_components", "jspm_packages",
-        ".angular", ".svelte-kit", ".vite", ".turbo", ".vercel"
+        ".angular", ".svelte-kit", ".vite", ".turbo", ".vercel", ".validation"
     };
 
     private static readonly string[] KnownMarkers =
     {
-        "*.sln", "*.slnx", "global.json", "Directory.Build.props", "*.csproj", "*.vbproj", "*.vcxproj", "*.vcproj",
+        "*.sln", "*.slnx", "*.slnf", "*.code-workspace", "global.json", "Directory.Build.props", "*.csproj", "*.vbproj", "*.vcxproj", "*.vcproj",
         "pyproject.toml", "requirements.txt", "Pipfile", "package.json", "pnpm-workspace.yaml",
         "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
         "Gemfile", "composer.json"
     };
 
-    public static RepositoryInventory Scan(string path, int sampleLimit = 200, bool analyzeSemantics = false)
+    public static RepositoryInventory Scan(string path, int sampleLimit = 200, bool analyzeSemantics = false,
+        bool verifyTypeScriptSyntax = false)
     {
         if (sampleLimit is < 1 or > 10_000)
             throw new ArgumentOutOfRangeException(nameof(sampleLimit), "Sample limit must be between 1 and 10000.");
@@ -67,6 +68,37 @@ public static class RepositoryScanner
         var managedMethodIndex = csharp.ManagedMethodIndex.Concat(visualBasic.ManagedMethodIndex).ToArray();
         var architecturePatterns = ArchitecturePatternAnalyzer.Analyze(root, files, sampleLimit,
             managedMethodIndex, csharp.ManagedMethodIndexTruncated || visualBasic.ManagedMethodIndexTruncated);
+        var nativeFlow = architecturePatterns.NativeFlow;
+        if (nativeFlow is not null)
+        {
+            var consumerRelations = ManagedNativeConsumerAnalyzer.Analyze(root, dotNetProjects, nativeProjects,
+                csharp.ManagedConsumerCalls);
+            var relationCount = nativeFlow.RelationCount + consumerRelations.Count;
+            var combinedRelations = nativeFlow.Relations.Concat(consumerRelations)
+                .DistinctBy(relation => relation.Id, StringComparer.Ordinal)
+                .OrderBy(relation => relation.SourcePath, RepositoryPathComparer.Instance)
+                .ThenBy(relation => relation.SourceLine)
+                .ThenBy(relation => relation.Kind, StringComparer.Ordinal)
+                .ThenBy(relation => relation.TargetSymbol, StringComparer.Ordinal)
+                .ThenBy(relation => relation.Id, StringComparer.Ordinal)
+                .Take(sampleLimit).ToArray();
+            var evidenceLimits = nativeFlow.EvidenceLimits.ToList();
+            if (csharp.ManagedConsumerCallIndexTruncated)
+                evidenceLimits.Add("The managed consumer call index reached its bound; additional C# interop call sites may be missing.");
+            if (consumerRelations.Count > 0)
+                evidenceLimits.Add("C#-to-C++/CLI relationships are source/reference candidates; project conditions, binary builds, compiler binding, overload selection, and runtime loading are not resolved.");
+            nativeFlow = nativeFlow with
+            {
+                RelationCount = relationCount,
+                UnresolvedCount = nativeFlow.UnresolvedCount + consumerRelations.Count(item => item.Status == "unresolved"),
+                AmbiguousCount = nativeFlow.AmbiguousCount + consumerRelations.Count(item => item.Status == "ambiguous"),
+                OmittedCount = Math.Max(0, relationCount - combinedRelations.Length),
+                Relations = combinedRelations,
+                EvidenceLimits = evidenceLimits.Distinct(StringComparer.Ordinal).OrderBy(value => value, StringComparer.Ordinal).ToArray(),
+                ManagedConsumerCallIndexTruncated = csharp.ManagedConsumerCallIndexTruncated
+            };
+            architecturePatterns = architecturePatterns with { NativeFlow = nativeFlow };
+        }
         if (analyzeSemantics)
         {
             var semantic = CSharpSemanticAnalyzer.AnalyzeRepository(
@@ -94,7 +126,13 @@ public static class RepositoryScanner
             nativeProjects,
             dotNetProjects)
         {
-            JavaScriptTypeScript = JavaScriptTypeScriptAnalyzer.Analyze(root, files, sampleLimit)
+            JavaScriptTypeScript = JavaScriptTypeScriptAnalyzer.Analyze(root, files, sampleLimit,
+                verifyTypeScriptSyntax ? new TypeScriptSyntaxVerifier() : null),
+            WorkMarkers = WorkMarkerAnalyzer.Analyze(root, files, sampleLimit),
+            DeveloperWorkspaces = DeveloperWorkspaceAnalyzer.Analyze(root, files, sampleLimit),
+            SddArtifactConsistency = SddArtifactConsistencyAnalyzer.Analyze(root, files, sampleLimit),
+            ImplementationPlaceholders = CSharpImplementationPlaceholderAnalyzer.Analyze(root, files, sampleLimit),
+            DroppedCollectionMappings = CSharpDroppedCollectionMappingAnalyzer.Analyze(root, files, sampleLimit)
         };
     }
 

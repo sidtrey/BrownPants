@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace BrownPants.Cli.Analysis;
@@ -10,6 +11,9 @@ internal enum LocalFlowchartNodeShape
     InputOutput,
     Person,
     Cloud,
+    Hexagon,
+    Triangle,
+    Trapezoid,
     End
 }
 
@@ -23,6 +27,8 @@ internal enum LocalFlowchartKind
 internal sealed record LocalFlowchartImportedGeometry(int X, int Y, int Width, int Height);
 internal sealed record LocalFlowchartImportedPageGeometry(int Width, int Height);
 internal sealed record LocalFlowchartImportedWaypoint(int X, int Y);
+internal sealed record LocalFlowchartImportedLabelPosition(double X, double Y,
+    double OffsetX, double OffsetY, bool IsRelative, bool HasOffset);
 
 internal sealed record LocalFlowchartNode(string Id, LocalFlowchartNodeShape Shape, string Label, int SourceLine, int Order,
     string? Details = null, LocalFlowchartImportedGeometry? ImportedGeometry = null, string? ImportedCellId = null,
@@ -30,7 +36,10 @@ internal sealed record LocalFlowchartNode(string Id, LocalFlowchartNodeShape Sha
 
 internal sealed record LocalFlowchartEdge(string FromId, string ToId, string? Label, int SourceLine, int Order,
     string? ImportedCellId = null, string? Details = null, string? ImportedStyle = null,
-    IReadOnlyList<LocalFlowchartImportedWaypoint>? ImportedWaypoints = null);
+    IReadOnlyList<LocalFlowchartImportedWaypoint>? ImportedWaypoints = null,
+    LocalFlowchartImportedWaypoint? ImportedExitPoint = null,
+    LocalFlowchartImportedWaypoint? ImportedEntryPoint = null,
+    LocalFlowchartImportedLabelPosition? ImportedLabelPosition = null);
 
 internal sealed record LocalFlowchartDocument(string Id, string SourcePath,
     IReadOnlyList<LocalFlowchartNode> Nodes, IReadOnlyList<LocalFlowchartEdge> Edges,
@@ -48,11 +57,13 @@ internal static class LocalFlowchartParser
     internal const int MaximumEdges = 1_000_000;
     internal const int MaximumLabelLength = 80;
     internal const int MaximumDetailsLength = 1000;
+    internal const int MaximumImportedTooltipLength = 1200;
 
     private static readonly Regex FenceStart = new(@"^\s*(?<fence>`{3,}|~{3,})(?<info>.*)$", RegexOptions.CultureInvariant);
     private static readonly Regex DiagramLine = new(@"^flowchart\s+([A-Za-z][A-Za-z0-9_-]{0,39})$", RegexOptions.CultureInvariant);
-    private static readonly Regex NodeLine = new(@"^node\s+([A-Za-z][A-Za-z0-9_-]{0,39})\s+(start|process|decision|input-output|end)\s+""([^""\r\n]*)""(?:\s+details\s+""([^""\r\n]*)"")?$", RegexOptions.CultureInvariant);
-    private static readonly Regex EdgeLine = new(@"^edge\s+([A-Za-z][A-Za-z0-9_-]{0,39})\s*->\s*([A-Za-z][A-Za-z0-9_-]{0,39})(?:\s+label\s+""([^""\r\n]*)"")?(?:\s+details\s+""([^""\r\n]*)"")?$", RegexOptions.CultureInvariant);
+    private const string QuotedTextPattern = @"""((?:\\[""\\n]|[^""\\\r\n])*)""";
+    private static readonly Regex NodeLine = new($"^node\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})\\s+(start|process|decision|input-output|hexagon|triangle|trapezoid|end)\\s+{QuotedTextPattern}(?:\\s+details\\s+{QuotedTextPattern})?$", RegexOptions.CultureInvariant);
+    private static readonly Regex EdgeLine = new($"^edge\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})\\s*->\\s*([A-Za-z][A-Za-z0-9_-]{{0,39}})(?:\\s+label\\s+{QuotedTextPattern})?(?:\\s+details\\s+{QuotedTextPattern})?$", RegexOptions.CultureInvariant);
 
     internal static LocalFlowchartDocument Parse(string markdown, string sourcePath)
     {
@@ -101,7 +112,7 @@ internal static class LocalFlowchartParser
                     throw Error(sourcePath, sourceLine, $"Duplicate node id '{nodeMatch.Groups[1].Value}'.");
                 if (nodes.Count == MaximumNodes)
                     throw Error(sourcePath, sourceLine, $"The flowchart exceeds the {MaximumNodes}-node limit.");
-                var label = nodeMatch.Groups[3].Value;
+                var label = DecodeQuotedText(nodeMatch.Groups[3].Value);
                 ValidateLabel(label, sourcePath, sourceLine);
                 var shape = nodeMatch.Groups[2].Value switch
                 {
@@ -109,10 +120,13 @@ internal static class LocalFlowchartParser
                     "process" => LocalFlowchartNodeShape.Process,
                     "decision" => LocalFlowchartNodeShape.Decision,
                     "input-output" => LocalFlowchartNodeShape.InputOutput,
+                    "hexagon" => LocalFlowchartNodeShape.Hexagon,
+                    "triangle" => LocalFlowchartNodeShape.Triangle,
+                    "trapezoid" => LocalFlowchartNodeShape.Trapezoid,
                     "end" => LocalFlowchartNodeShape.End,
                     _ => throw new InvalidOperationException("The node shape expression was not exhaustive.")
                 };
-                var details = nodeMatch.Groups[4].Success ? ValidateDetails(nodeMatch.Groups[4].Value, sourcePath, sourceLine) : null;
+                var details = nodeMatch.Groups[4].Success ? ValidateDetails(DecodeQuotedText(nodeMatch.Groups[4].Value), sourcePath, sourceLine) : null;
                 nodes.Add(new LocalFlowchartNode(nodeMatch.Groups[1].Value, shape, label, sourceLine, nodes.Count, details));
                 continue;
             }
@@ -125,8 +139,8 @@ internal static class LocalFlowchartParser
                     throw Error(sourcePath, sourceLine, $"The flowchart exceeds the {MaximumEdges}-edge limit.");
                 var from = edgeMatch.Groups[1].Value;
                 var to = edgeMatch.Groups[2].Value;
-                var label = edgeMatch.Groups[3].Success ? edgeMatch.Groups[3].Value : null;
-                var details = edgeMatch.Groups[4].Success ? ValidateDetails(edgeMatch.Groups[4].Value, sourcePath, sourceLine) : null;
+                var label = edgeMatch.Groups[3].Success ? DecodeQuotedText(edgeMatch.Groups[3].Value) : null;
+                var details = edgeMatch.Groups[4].Success ? ValidateDetails(DecodeQuotedText(edgeMatch.Groups[4].Value), sourcePath, sourceLine) : null;
                 if (!edgeIds.Add((from, to, label)))
                     throw Error(sourcePath, sourceLine, $"Duplicate edge '{from} -> {to}' with the same label.");
                 if (label is not null) ValidateLabel(label, sourcePath, sourceLine);
@@ -134,6 +148,8 @@ internal static class LocalFlowchartParser
                 continue;
             }
 
+            if (HasUnsupportedQuotedEscape(line))
+                throw Error(sourcePath, sourceLine, "Quoted text supports only the \\n, \\\", and \\\\ escapes.");
             throw Error(sourcePath, sourceLine, "Unsupported flowchart syntax.");
         }
 
@@ -156,18 +172,89 @@ internal static class LocalFlowchartParser
     {
         if (string.IsNullOrWhiteSpace(label))
             throw Error(sourcePath, line, "Labels must contain at least one non-space character.");
-        if (label.Length > MaximumLabelLength)
+        if (ExceedsUnicodeScalarLimit(label, MaximumLabelLength))
             throw Error(sourcePath, line, $"Labels may contain at most {MaximumLabelLength} characters.");
-        if (label.Any(char.IsControl))
+        if (!HasWellFormedUnicode(label))
+            throw Error(sourcePath, line, "Labels must contain valid Unicode scalar values.");
+        if (label.Any(character => char.IsControl(character) && character != '\n'))
             throw Error(sourcePath, line, "Labels cannot contain control characters.");
     }
 
     private static string ValidateDetails(string details, string sourcePath, int line)
     {
         if (string.IsNullOrWhiteSpace(details)) throw Error(sourcePath, line, "Details must contain at least one non-space character.");
-        if (details.Length > MaximumDetailsLength) throw Error(sourcePath, line, $"Details may contain at most {MaximumDetailsLength} characters.");
-        if (details.Any(char.IsControl)) throw Error(sourcePath, line, "Details cannot contain control characters.");
+        if (ExceedsUnicodeScalarLimit(details, MaximumDetailsLength))
+            throw Error(sourcePath, line, $"Details may contain at most {MaximumDetailsLength} characters.");
+        if (!HasWellFormedUnicode(details))
+            throw Error(sourcePath, line, "Details must contain valid Unicode scalar values.");
+        if (details.Any(character => char.IsControl(character) && character != '\n'))
+            throw Error(sourcePath, line, "Details cannot contain control characters.");
         return details;
+    }
+
+    internal static bool ExceedsUnicodeScalarLimit(string? value, int maximum) =>
+        value is not null && value.EnumerateRunes().Take(maximum + 1).Count() > maximum;
+
+    private static bool HasWellFormedUnicode(string value)
+    {
+        for (var index = 0; index < value.Length; index++)
+        {
+            if (!Rune.TryGetRuneAt(value, index, out var rune)) return false;
+            index += rune.Utf16SequenceLength - 1;
+        }
+        return true;
+    }
+
+    private static string DecodeQuotedText(string value)
+    {
+        var decoded = new StringBuilder(value.Length);
+        for (var index = 0; index < value.Length; index++)
+        {
+            if (value[index] != '\\')
+            {
+                decoded.Append(value[index]);
+                continue;
+            }
+
+            if (++index >= value.Length)
+                throw new InvalidOperationException("A quoted chart string ended with an incomplete escape.");
+            decoded.Append(value[index] switch
+            {
+                '"' => '"',
+                '\\' => '\\',
+                'n' => '\n',
+                _ => throw new InvalidOperationException("A quoted chart string contained an unsupported escape.")
+            });
+        }
+        return decoded.ToString();
+    }
+
+    private static string EncodeQuotedText(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("\"", "\\\"", StringComparison.Ordinal)
+        .Replace("\n", "\\n", StringComparison.Ordinal);
+
+    private static bool HasUnsupportedQuotedEscape(string text)
+    {
+        var inQuotedText = false;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (!inQuotedText)
+            {
+                if (text[index] == '"') inQuotedText = true;
+                continue;
+            }
+
+            if (text[index] == '\\')
+            {
+                if (index + 1 >= text.Length || text[index + 1] is not ('\\' or '"' or 'n')) return true;
+                index++;
+            }
+            else if (text[index] == '"')
+            {
+                inQuotedText = false;
+            }
+        }
+        return false;
     }
 
     private static LocalFlowchartFormatException Error(string path, int line, string message) =>
@@ -182,8 +269,8 @@ internal static class LocalFlowchartParser
         var nodeKind = chartKind == LocalFlowchartKind.Organization ? "person" : "idea";
         lines[block.Opening] = lines[block.Opening].Replace(block.Kind, "brownpants-flow", StringComparison.Ordinal);
         var header = new Regex($"^{expectedHeader}\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})$", RegexOptions.CultureInvariant);
-        var node = new Regex($"^{nodeKind}\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})\\s+\"([^\"\\r\\n]{{1,80}})\"$", RegexOptions.CultureInvariant);
-        var edge = new Regex($"^{relationship}\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})\\s*->\\s*([A-Za-z][A-Za-z0-9_-]{{0,39}})$", RegexOptions.CultureInvariant);
+        var node = new Regex($"^{nodeKind}\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})\\s+{QuotedTextPattern}(?:\\s+details\\s+{QuotedTextPattern})?$", RegexOptions.CultureInvariant);
+        var edge = new Regex($"^{relationship}\\s+([A-Za-z][A-Za-z0-9_-]{{0,39}})\\s*->\\s*([A-Za-z][A-Za-z0-9_-]{{0,39}})(?:\\s+label\\s+{QuotedTextPattern})?(?:\\s+details\\s+{QuotedTextPattern})?$", RegexOptions.CultureInvariant);
         var foundHeader = false;
         for (var index = block.Opening + 1; index < block.Closing; index++)
         {
@@ -201,17 +288,30 @@ internal static class LocalFlowchartParser
             var nodeMatch = node.Match(statement);
             if (nodeMatch.Success)
             {
-                lines[index] = $"node {nodeMatch.Groups[1].Value} process \"{nodeMatch.Groups[2].Value}\"";
+                var label = EncodeQuotedText(DecodeQuotedText(nodeMatch.Groups[2].Value));
+                var details = nodeMatch.Groups[3].Success
+                    ? $" details \"{EncodeQuotedText(DecodeQuotedText(nodeMatch.Groups[3].Value))}\""
+                    : string.Empty;
+                lines[index] = $"node {nodeMatch.Groups[1].Value} process \"{label}\"{details}";
                 continue;
             }
 
             var edgeMatch = edge.Match(statement);
             if (edgeMatch.Success)
             {
-                lines[index] = $"edge {edgeMatch.Groups[1].Value} -> {edgeMatch.Groups[2].Value}";
+                var label = edgeMatch.Groups[3].Success
+                    ? $" label \"{EncodeQuotedText(DecodeQuotedText(edgeMatch.Groups[3].Value))}\""
+                    : string.Empty;
+                var detailsGroup = edgeMatch.Groups[4].Success ? 4 : 0;
+                var details = detailsGroup != 0
+                    ? $" details \"{EncodeQuotedText(DecodeQuotedText(edgeMatch.Groups[detailsGroup].Value))}\""
+                    : string.Empty;
+                lines[index] = $"edge {edgeMatch.Groups[1].Value} -> {edgeMatch.Groups[2].Value}{label}{details}";
                 continue;
             }
 
+            if (HasUnsupportedQuotedEscape(statement))
+                throw Error(sourcePath, index + 1, "Quoted text supports only the \\n, \\\", and \\\\ escapes.");
             throw Error(sourcePath, index + 1, $"Unsupported {chartKind.ToString().ToLowerInvariant()} chart syntax.");
         }
 

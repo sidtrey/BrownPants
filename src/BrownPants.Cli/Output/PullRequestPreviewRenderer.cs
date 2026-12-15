@@ -77,12 +77,13 @@ public static class PullRequestPreviewRenderer
         builder.AppendLine();
         builder.AppendLine(Escape(preview.Description));
         builder.AppendLine();
+        if (preview.Checks is not null) AppendChecks(builder, preview, preview.Checks);
         builder.AppendLine("## Task evidence");
         builder.AppendLine();
         builder.AppendLine("| Task | Status | Verification command | Evidence | Gaps |");
         builder.AppendLine("|---|---|---|---|---|");
         foreach (var task in preview.Tasks)
-            builder.Append('|').Append(EscapeCell(task.TaskId)).Append('|').Append(EscapeCell(task.Status)).Append('|')
+            builder.Append('|').Append(EscapeCell(task.TaskId)).Append('|').Append(EscapeCell(task.Status == "Verified" ? "Recorded pass" : task.Status)).Append('|')
                 .Append(EscapeCell(task.VerificationCommand)).Append('|').Append(EscapeCell(string.Join(", ", task.EvidencePaths)))
                 .Append('|').Append(EscapeCell(string.Join("; ", task.Gaps))).AppendLine("|");
         builder.AppendLine();
@@ -127,6 +128,55 @@ public static class PullRequestPreviewRenderer
         builder.AppendLine();
         builder.AppendLine("BrownPants does not invent QA procedures or assert delivery relationships it did not observe.");
         return builder.ToString();
+    }
+
+    private static void AppendChecks(StringBuilder builder, PullRequestPreview preview, RecordedCheck[] checks)
+    {
+        static string Code(string value) => "`" + EscapeCode(value).Replace("\r", " ", StringComparison.Ordinal) + "`";
+        if (preview.Changes is { } changes)
+        {
+            builder.AppendLine("## Committed change impact").AppendLine();
+            builder.AppendLine($"Base {Code(changes.BaseCommit!)}, merge base {Code(changes.MergeBase!)}, HEAD {Code(changes.HeadCommit!)}.");
+            builder.AppendLine($"Grouped {changes.Paths.Count} of {changes.ChangedPathCount} changed paths by directory. Up to three uncited paths per area are shown.");
+            builder.AppendLine();
+            var cited = checks.SelectMany(item => item.ChangedPaths).ToHashSet(StringComparer.Ordinal);
+            foreach (var area in changes.Paths.GroupBy(path => path.Area))
+            {
+                var covered = area.Count(item => cited.Contains(item.Path));
+                var label = area.Key == "." ? "Repository root" : area.Key;
+                builder.AppendLine($"- {Code(label)} — {covered}/{area.Count()} paths cited by checks.");
+                foreach (var path in area.Where(item => !cited.Contains(item.Path)).Take(3))
+                    builder.AppendLine($"  - [ ] Review {Code(path.Path)} and identify a relevant check.");
+            }
+            builder.AppendLine();
+        }
+        builder.AppendLine("## Recorded test and QA results").AppendLine();
+        builder.AppendLine("These are supplied claims. BrownPants checked local evidence paths without running instructions or visiting build links.");
+        if (preview.Changes is null) builder.AppendLine("Changed paths are supplied by the check file and have not been compared with Git.");
+        builder.AppendLine();
+        foreach (var kind in PullRequestChecks.Kinds)
+        {
+            builder.AppendLine(kind switch { "unit" => "### Unit tests", "integration" => "### Integration tests", _ => "### Hands-on and UI checks" });
+            builder.AppendLine();
+            var entries = checks.Where(item => item.Kind == kind).ToArray();
+            if (entries.Length == 0) builder.AppendLine("No results supplied.");
+            foreach (var check in entries)
+            {
+                builder.AppendLine($"- **{check.Result}** · {string.Join(", ", check.CriterionIds)} · {Code(check.Instruction)}");
+                builder.AppendLine("  - Paths · " + string.Join(", ", check.ChangedPaths.Select(Code)));
+                if (check.EvidencePath is not null) builder.AppendLine($"  - Evidence · {Code(check.EvidencePath)}");
+                if (check.BuildUrl is not null)
+                {
+                    var url = new Uri(check.BuildUrl).AbsoluteUri.Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
+                    builder.AppendLine($"  - [Recorded build]({url})");
+                }
+            }
+            builder.AppendLine();
+        }
+        builder.AppendLine("## Review checklist").AppendLine();
+        builder.AppendLine("- [ ] Confirm the evidence matches the proposed revision and acceptance digest.");
+        builder.AppendLine("- [ ] Inspect failures, missing checks and remaining manual steps with QA.");
+        builder.AppendLine("- [ ] Review affected components and decide whether to submit the draft.").AppendLine();
     }
 
     private static string ComputeDigest(PullRequestPreviewMetadata metadata, string body)

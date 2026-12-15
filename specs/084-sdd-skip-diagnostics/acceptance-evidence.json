@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "taskId": "T001",
+      "criterionIds": ["AC-001", "AC-002", "AC-003", "AC-004", "SC-001", "SC-002"],
+      "verificationCommand": "dotnet test tests/BrownPants.Tests/BrownPants.Tests.csproj --filter FullyQualifiedName~SddArtifactConsistencyAnalyzerTests",
+      "evidencePaths": ["tests/BrownPants.Tests/SddArtifactConsistencyAnalyzerTests.cs"],
+      "result": "passed"
+    },
+    {
+      "taskId": "T002",
+      "criterionIds": ["AC-001", "AC-002", "AC-003", "AC-004", "SC-001", "SC-004"],
+      "verificationCommand": "dotnet test tests/BrownPants.Tests/BrownPants.Tests.csproj --filter FullyQualifiedName~SddArtifactConsistencyAnalyzerTests",
+      "evidencePaths": ["src/BrownPants.Cli/Analysis/RepositoryInventory.cs", "src/BrownPants.Cli/Analysis/SddArtifactConsistencyAnalyzer.cs"],
+      "result": "passed"
+    },
+    {
+      "taskId": "T003",
+      "criterionIds": ["AC-004", "SC-002"],
+      "verificationCommand": "dotnet test tests/BrownPants.Tests/BrownPants.Tests.csproj --filter FullyQualifiedName~SddArtifactConsistencyAnalyzerTests",
+      "evidencePaths": ["src/BrownPants.Cli/Output/MarkdownReport.cs", "tests/BrownPants.Tests/SddArtifactConsistencyAnalyzerTests.cs"],
+      "result": "passed"
+    },
+    {
+      "taskId": "T004",
+      "criterionIds": ["SC-003"],
+      "verificationCommand": "dotnet run --project src/BrownPants.Cli -- inspect $env:FULLMETALFILE_ROOT --format json --limit 10",
+      "evidencePaths": ["specs/084-sdd-skip-diagnostics/quickstart.md"],
+      "result": "passed"
+    },
+    {
+      "taskId": "T005",
+      "criterionIds": ["SC-001", "SC-002", "SC-003", "SC-004"],
+      "verificationCommand": "dotnet build BrownPants.sln; dotnet test BrownPants.sln; pwsh -NoProfile -File scripts/acceptance-criteria-hash.ps1 -SpecPath specs/084-sdd-skip-diagnostics/spec.md; pwsh -NoProfile -File scripts/check-acceptance-evidence.ps1 -RepositoryRoot . -SpecPath specs/084-sdd-skip-diagnostics/spec.md -TasksPath specs/084-sdd-skip-diagnostics/tasks.md -EvidencePath specs/084-sdd-skip-diagnostics/acceptance-evidence.json",
+      "evidencePaths": ["specs/084-sdd-skip-diagnostics/spec.md", "specs/084-sdd-skip-diagnostics/tasks.md", "specs/084-sdd-skip-diagnostics/quickstart.md"],
+      "result": "passed"
+    }
+  ]
+}

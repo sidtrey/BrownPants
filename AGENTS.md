@@ -12,6 +12,8 @@
 - Add `--format json` for machine-readable inventory.
 - Add `--limit 1000` to retain larger Roslyn symbol samples (valid range: 1–10000).
 - Add `--semantic` to opt into MSBuildWorkspace and semantic call-target resolution; project evaluation may execute imported build targets.
+- Add `--typescript-syntax` to `inspect` to opt into a repository-local TypeScript parser for JavaScript, JSX, TypeScript, and TSX syntax plus React component/hook candidates. It loads the local parser through Node.js but does not run project code, scripts, builds, or type checking; review the compiler path/version in the report.
+- `inspect` also reports bounded TODO/FIXME/HACK/XXX source-marker locations without source snippets; these are navigation candidates, not confirmed defects.
 
 ## Coding Style & Naming Conventions
 

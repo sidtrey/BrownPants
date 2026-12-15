@@ -64,3 +64,7 @@
 1. Establish output golden bytes and schema tests before changing renderers.
 2. Deliver named themes end-to-end as the MVP, then custom theme files for all commands.
 3. Add themed diagrams.net import, update documentation, and verify all ACs before release.
+
+## Follow-up
+
+- [x] T013 Add optional `hexagon`, `triangle`, and `trapezoid` color roles to schema-v1 custom themes, preserve process-color fallback for existing theme files, and verify PNG/XML rendering for all three shapes.

@@ -112,5 +112,9 @@ Deliver US1 first: a beautiful readable showcase chart with geometry checks and 
 - [x] T056 [US2] Expose `brownpants chart flow` for exact C# and Visual Basic method symbols using the existing offline PNG/diagrams.net writer, direction/tiling/overwrite rules, and an evidence-limited plain-English summary.
 - [x] T057 [US2] Verify C# and Visual Basic behavior charts against Roslyn CFG fixtures, deterministic PNG/XML, CLI diagnostics, Release build, full tests, and acceptance hash/evidence checks; record a compact BrownPants QA example.
 - [x] T058 [US1] Keep PNG arrowhead tips visible above supported target-shape borders, use the connector color consistently, and verify all supported shapes with pixel-level tests (AC-027, SC-021).
-- [x] T059 [US1] Refine top-down adjacent and return-edge routes against the completed graph using a bounded deterministic pass; re-place and validate labels after rerouting, and require zero unrelated crossings on the release-pipeline showcase without dropping declared connections (AC-018, AC-020).
+- [x] T059 [US1] Refine top-down adjacent, forward skip, and return-edge routes against the completed graph using a bounded deterministic pass; re-place and validate labels after rerouting, and require zero unrelated crossings on the release-pipeline and access-review showcases without dropping declared connections (AC-018, AC-020).
 - [x] T060 [US1] Apply the same bounded completed-route crossing and label refinement to left-to-right charts; verify the access-review example has zero unrelated crossings and preserves node-clear labeled paths (AC-018, AC-020).
+
+## Phase 8: Convergence
+
+- [ ] T061 [US2] Run a five-reviewer, 30-second comprehension check on a representative source-backed caller/QA chart and its summary; record whether at least four reviewers can state the chart purpose, key impact, and evidence completeness, and refine the presentation if it misses SC-010.

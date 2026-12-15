@@ -1,6 +1,7 @@
 using System.Text;
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using BrownPants.Cli;
 using BrownPants.Cli.Analysis;
@@ -19,6 +20,8 @@ public sealed class ChartThemeTests : IDisposable
         {
             Assert.Equal(1, theme.SchemaVersion);
             Assert.True(theme.HasAccessibleTextContrast, $"Theme '{theme.Name}' does not meet 4.5:1 text contrast.");
+            Assert.True(theme.HasAccessibleConnectorContrast, $"Theme '{theme.Name}' does not meet 3:1 connector contrast.");
+            Assert.True(theme.HasAccessibleShapeContrast, $"Theme '{theme.Name}' does not meet 3:1 shape-outline contrast.");
             Assert.Equal(7, theme.Shapes.Count);
         });
 
@@ -39,8 +42,30 @@ public sealed class ChartThemeTests : IDisposable
         Assert.Equal(1, theme.SchemaVersion);
         Assert.Equal("#eaf6fa", theme.Canvas.ToHex());
         Assert.Equal("#cde8f5", theme.Shape(LocalFlowchartNodeShape.Decision).Fill.ToHex());
-        Assert.Equal(7, theme.Shapes.Count);
+        Assert.Equal(10, theme.Shapes.Count);
+        Assert.Equal("#d8ebf2", theme.Shape(LocalFlowchartNodeShape.Hexagon).Fill.ToHex());
+        Assert.Equal("#d1e8ee", theme.Shape(LocalFlowchartNodeShape.Triangle).Fill.ToHex());
+        Assert.Equal("#dcedf3", theme.Shape(LocalFlowchartNodeShape.Trapezoid).Fill.ToHex());
         Assert.True(theme.HasAccessibleTextContrast);
+        Assert.True(theme.HasAccessibleShapeContrast);
+    }
+
+    [Fact]
+    public void ChartThemeParser_OldSchemaV1ThemeFallsBackToProcessForExtendedShapes()
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "ChartThemes", "blue-water.json");
+        var json = JsonNode.Parse(File.ReadAllBytes(fixture)!)!;
+        var shapes = json["shapes"]!.AsObject();
+        shapes.Remove("hexagon");
+        shapes.Remove("triangle");
+        shapes.Remove("trapezoid");
+
+        var theme = ChartThemeParser.Parse(Encoding.UTF8.GetBytes(json.ToJsonString()), "legacy-theme.json");
+
+        Assert.Equal(7, theme.Shapes.Count);
+        Assert.Equal(theme.Shape(LocalFlowchartNodeShape.Process), theme.Shape(LocalFlowchartNodeShape.Hexagon));
+        Assert.Equal(theme.Shape(LocalFlowchartNodeShape.Process), theme.Shape(LocalFlowchartNodeShape.Triangle));
+        Assert.Equal(theme.Shape(LocalFlowchartNodeShape.Process), theme.Shape(LocalFlowchartNodeShape.Trapezoid));
     }
 
     [Fact]
@@ -61,6 +86,8 @@ public sealed class ChartThemeTests : IDisposable
     [InlineData("\"name\": \"Blue Water\",", "\"name\": \"Blue Water\", \"extra\": 1,", "unknown property")]
     [InlineData("\"name\": \"Blue Water\",", "\"name\": \"Blue Water\", \"name\": \"Duplicate\",", "duplicate property")]
     [InlineData("\"connector\": \"#28758C\"", "\"connector\": \"red\"", "must use #RRGGBB")]
+    [InlineData("\"connector\": \"#28758C\"", "\"connector\": \"#EAF6FA\"", "3:1 contrast against canvas")]
+    [InlineData("\"fill\": \"#CDEFE3\", \"stroke\": \"#1F6475\"", "\"fill\": \"#CDEFE3\", \"stroke\": \"#CDEFE3\"", "3:1 contrast against shapes.start.fill")]
     [InlineData("\"text\": \"#16323D\"", "\"text\": \"#FFFFFF\"", "at least 4.5:1 contrast")]
     public void ChartThemeParser_RejectsInvalidSchemaAndLowContrast(string oldValue, string newValue, string expectedMessage)
     {
@@ -71,6 +98,46 @@ public sealed class ChartThemeTests : IDisposable
             ChartThemeParser.Parse(Encoding.UTF8.GetBytes(json), "invalid-theme.json"));
 
         Assert.Contains(expectedMessage, exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ChartThemeParser_RejectsConnectorThatBlendsIntoTargetShapeFill()
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "ChartThemes", "blue-water.json");
+        var theme = JsonNode.Parse(File.ReadAllText(fixture))!.AsObject();
+        theme["canvas"] = "#000000";
+        theme["text"] = "#FFFFFF";
+        foreach (var shape in theme["shapes"]!.AsObject().Select(entry => entry.Value!.AsObject()))
+        {
+            shape["fill"] = "#28758C";
+            shape["stroke"] = "#FFFFFF";
+        }
+
+        var exception = Assert.Throws<LocalFlowchartFormatException>(() =>
+            ChartThemeParser.Parse(Encoding.UTF8.GetBytes(theme.ToJsonString()), "low-arrow-contrast.json"));
+
+        Assert.Contains("connector color must have at least 3:1 contrast against shapes.start.fill", exception.Message,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ChartThemeParser_RejectsShapeStrokeThatBlendsIntoCanvas()
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "ChartThemes", "blue-water.json");
+        var theme = JsonNode.Parse(File.ReadAllText(fixture))!.AsObject();
+        theme["canvas"] = "#FFFFFF";
+        theme["text"] = "#FFFFFF";
+        foreach (var shape in theme["shapes"]!.AsObject().Select(entry => entry.Value!.AsObject()))
+        {
+            shape["fill"] = "#000000";
+            shape["stroke"] = "#FFFFFF";
+        }
+
+        var exception = Assert.Throws<LocalFlowchartFormatException>(() =>
+            ChartThemeParser.Parse(Encoding.UTF8.GetBytes(theme.ToJsonString()), "low-shape-outline-contrast.json"));
+
+        Assert.Contains("shapes.start.stroke must have at least 3:1 contrast against canvas", exception.Message,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -149,8 +216,14 @@ public sealed class ChartThemeTests : IDisposable
             ```brownpants-flow
             flowchart CustomTheme
             node start start "Begin"
+            node h hexagon "Hexagon"
+            node t triangle "Triangle"
+            node z trapezoid "Trapezoid"
             node finish end "Done"
-            edge start -> finish
+            edge start -> h
+            edge h -> t
+            edge t -> z
+            edge z -> finish
             ```
             """);
         var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "ChartThemes", "blue-water.json");
@@ -160,6 +233,15 @@ public sealed class ChartThemeTests : IDisposable
         Assert.Equal(0, valid.ExitCode);
         var themedXml = XDocument.Load(Path.Combine(_root, "custom.drawio"));
         Assert.Equal("#eaf6fa", (string?)themedXml.Descendants("mxGraphModel").Single().Attribute("background"));
+        foreach (var (label, fill) in new[]
+        {
+            ("Hexagon", "#d8ebf2"), ("Triangle", "#d1e8ee"), ("Trapezoid", "#dcedf3")
+        })
+            Assert.Equal(fill, StyleValue((string?)themedXml.Descendants("mxCell")
+                .Single(cell => (string?)cell.Attribute("value") == label).Attribute("style"), "fillColor"));
+        var renderedPixels = PngPixels(File.ReadAllBytes(Path.Combine(_root, "custom.png")));
+        foreach (var fill in new[] { "#d8ebf2", "#d1e8ee", "#dcedf3" })
+            Assert.Contains(ParseRgb(fill), renderedPixels);
 
         var escaped = Run("input.md", "escaped.png", "--theme-file", "../outside.json");
         Assert.NotEqual(0, escaped.ExitCode);
@@ -188,6 +270,36 @@ public sealed class ChartThemeTests : IDisposable
     }
 
     [Fact]
+    public void Diagram_ThemeAppliesExtendedShapeRolesToImportedDrawio()
+    {
+        const string xml = """
+            <mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="hex" value="Hexagon" style="shape=hexagon;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="160" height="100" as="geometry"/></mxCell>
+            <mxCell id="tri" value="Triangle" style="shape=triangle;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1"><mxGeometry x="220" y="0" width="320" height="160" as="geometry"/></mxCell>
+            <mxCell id="trap" value="Trapezoid" style="shape=trapezoid;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1"><mxGeometry x="600" y="0" width="240" height="100" as="geometry"/></mxCell>
+            </root></mxGraphModel>
+            """;
+        var document = LocalFlowchartDrawioParser.Parse(Encoding.UTF8.GetBytes(xml), "extended-shapes.drawio");
+        var layout = LocalFlowchartLayoutEngine.Create(document);
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "ChartThemes", "blue-water.json");
+        var theme = ChartThemeParser.Parse(File.ReadAllBytes(fixture), "blue-water.json");
+        var png = LocalFlowchartPngRenderer.RenderLayout(layout, theme: theme);
+        using var xmlStream = new MemoryStream();
+        LocalFlowchartDrawioWriter.Write(document, layout, xmlStream, theme);
+        var sidecar = XDocument.Load(new MemoryStream(xmlStream.ToArray()));
+
+        foreach (var (cellId, expectedFill) in new[]
+        {
+            ("hex", "#d8ebf2"), ("tri", "#d1e8ee"), ("trap", "#dcedf3")
+        })
+        {
+            var cell = sidecar.Descendants("mxCell").Single(item => (string?)item.Attribute("id") == cellId);
+            Assert.Equal(expectedFill, StyleValue((string?)cell.Attribute("style"), "fillColor"));
+            Assert.Contains(ParseRgb(expectedFill), PngPixels(png));
+        }
+    }
+
+    [Fact]
     public void Diagram_ThemesSupportedDrawioImportAndPreservesGeometryWaypointsAndOtherStyleKeys()
     {
         Directory.CreateDirectory(_root);
@@ -211,8 +323,126 @@ public sealed class ChartThemeTests : IDisposable
         var edge = root.Elements("mxCell").Single(cell => (string?)cell.Attribute("id") == "route");
         Assert.StartsWith("edgeStyle=orthogonalEdgeStyle", (string?)edge.Attribute("style"));
         Assert.Equal("#28758c", StyleValue((string?)edge.Attribute("style"), "strokeColor"));
-        Assert.Equal(new (string? X, string? Y)[] { ("250", "110"), ("250", "430") }, edge.Descendants("mxPoint")
+        Assert.Equal(new (string? X, string? Y)[] { ("250", "110"), ("250", "430") }, edge.Element("mxGeometry")!
+            .Elements("Array").Elements("mxPoint")
             .Select(point => ((string?)point.Attribute("x"), (string?)point.Attribute("y"))).ToArray());
+    }
+
+    [Fact]
+    public void Diagram_CliUsesImportedPageBackgroundUntilThemeIsSelected()
+    {
+        Directory.CreateDirectory(_root);
+        Write("input.drawio", """
+            <mxfile><diagram id="theme" name="Theme"><mxGraphModel pageWidth="400" pageHeight="300" background="#123456"><root>
+              <mxCell id="0"/><mxCell id="1" parent="0"/>
+              <mxCell id="node" value="N" style="rounded=0;shadow=0;fillColor=#FF0000;strokeColor=#000000;fontColor=#FFFFFF;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>
+            </root></mxGraphModel></diagram></mxfile>
+            """);
+
+        var original = Run("input.drawio", "original.png", "--input-format", "drawio");
+        var themed = Run("input.drawio", "themed.png", "--input-format", "drawio", "--theme", "blue-water");
+
+        Assert.Equal(0, original.ExitCode);
+        Assert.Equal(0, themed.ExitCode);
+        var originalPixels = PngPixels(File.ReadAllBytes(Path.Combine(_root, "original.png"))).ToHashSet();
+        var themedPixels = PngPixels(File.ReadAllBytes(Path.Combine(_root, "themed.png"))).ToHashSet();
+        Assert.Contains(((byte)18, (byte)52, (byte)86), originalPixels);
+        Assert.Contains(((byte)255, (byte)0, (byte)0), originalPixels);
+        Assert.DoesNotContain(((byte)18, (byte)52, (byte)86), themedPixels);
+        Assert.Contains(((byte)234, (byte)246, (byte)250), themedPixels);
+        Assert.Contains(((byte)255, (byte)255, (byte)255), themedPixels);
+        Assert.DoesNotContain(((byte)255, (byte)0, (byte)0), themedPixels);
+    }
+
+    [Fact]
+    public void Diagram_ExplicitThemeOverridesImportedColorsInPngWhileOmittedThemePreservesThem()
+    {
+        var node = new LocalFlowchartNode("node", LocalFlowchartNodeShape.Process, "N", 1, 0,
+            ImportedStyle: "rounded=0;shadow=0;fillColor=#FF0000;strokeColor=#0000FF;fontColor=#00FF00;");
+        var edge = new LocalFlowchartEdge("node", "node", "edge", 2, 0,
+            ImportedStyle: "strokeColor=#FF0000;fontColor=#00FF00;labelBackgroundColor=#0000FF;endArrow=block;endFillColor=#00FFFF;endStrokeColor=#FF00FF;");
+        var layout = new LocalFlowchartLayout(240, 160, 0,
+            [new LocalFlowchartLayoutNode(node, 40, 40, 120, 60, ["N"], 0)],
+            [new LocalFlowchartLayoutEdge(edge, [new(40, 130), new(220, 130)], 130, 130, 80, 28, ["edge"])],
+            LocalFlowchartDirection.TopDown);
+        Assert.True(ChartThemeCatalog.TryGet("blue-water", out var theme));
+
+        var originalPixels = PngPixels(LocalFlowchartPngRenderer.RenderLayout(layout));
+        var themedPixels = PngPixels(LocalFlowchartPngRenderer.RenderLayout(layout, theme));
+
+        Assert.Contains(((byte)255, (byte)0, (byte)0), originalPixels);
+        Assert.Contains(((byte)0, (byte)0, (byte)255), originalPixels);
+        Assert.Contains(((byte)0, (byte)255, (byte)0), originalPixels);
+        Assert.Contains(((byte)0, (byte)255, (byte)255), originalPixels);
+        Assert.Contains(((byte)255, (byte)0, (byte)255), originalPixels);
+        Assert.Contains(((byte)255, (byte)255, (byte)255), themedPixels);
+        Assert.Contains(((byte)31, (byte)100, (byte)117), themedPixels);
+        Assert.Contains(((byte)22, (byte)50, (byte)61), themedPixels);
+        Assert.Contains(((byte)40, (byte)117, (byte)140), themedPixels);
+        Assert.DoesNotContain(((byte)255, (byte)0, (byte)0), themedPixels);
+        Assert.DoesNotContain(((byte)0, (byte)0, (byte)255), themedPixels);
+        Assert.DoesNotContain(((byte)0, (byte)255, (byte)0), themedPixels);
+        Assert.DoesNotContain(((byte)0, (byte)255, (byte)255), themedPixels);
+        Assert.DoesNotContain(((byte)255, (byte)0, (byte)255), themedPixels);
+
+        var document = new LocalFlowchartDocument("themed-marker-colors", "themed-marker-colors.drawio", [node], [edge]);
+        using var sidecarStream = new MemoryStream();
+        LocalFlowchartDrawioWriter.Write(document, layout, sidecarStream, theme);
+        var sidecar = XDocument.Load(new MemoryStream(sidecarStream.ToArray()));
+        var edgeStyle = (string)sidecar.Descendants("mxCell").Single(cell => (string?)cell.Attribute("edge") == "1")
+            .Attribute("style")!;
+        Assert.Equal(theme.Connector.ToHex(), StyleValue(edgeStyle, "endFillColor"));
+        Assert.Equal(theme.Connector.ToHex(), StyleValue(edgeStyle, "endStrokeColor"));
+    }
+
+    [Fact]
+    public void Diagram_ExplicitThemePreservesImportedNoneColorsInPngAndEditableXml()
+    {
+        const string xml = """
+            <mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="source" value="Source" style="rounded=0;shadow=0;fillColor=none;strokeColor=none;" vertex="1" parent="1"><mxGeometry x="20" y="20" width="160" height="60" as="geometry"/></mxCell>
+            <mxCell id="target" value="Target" style="rounded=0;shadow=0;fillColor=none;strokeColor=none;" vertex="1" parent="1"><mxGeometry x="240" y="20" width="160" height="60" as="geometry"/></mxCell>
+            <mxCell id="edge" style="strokeColor=none;endArrow=block;" edge="1" parent="1" source="source" target="target"><mxGeometry relative="1" as="geometry"/></mxCell>
+            </root></mxGraphModel>
+            """;
+        var document = LocalFlowchartDrawioParser.Parse(Encoding.UTF8.GetBytes(xml), "none-colors.drawio");
+        var layout = LocalFlowchartLayoutEngine.Create(document);
+        Assert.True(ChartThemeCatalog.TryGet("blue-water", out var theme));
+
+        var pixels = PngPixels(LocalFlowchartPngRenderer.RenderLayout(layout, theme)).ToHashSet();
+        using var xmlStream = new MemoryStream();
+        LocalFlowchartDrawioWriter.Write(document, layout, xmlStream, theme);
+        var sidecar = XDocument.Load(new MemoryStream(xmlStream.ToArray()));
+        var sourceStyle = (string)sidecar.Descendants("mxCell").Single(cell => (string?)cell.Attribute("id") == "source").Attribute("style")!;
+        var edgeStyle = (string)sidecar.Descendants("mxCell").Single(cell => (string?)cell.Attribute("id") == "edge").Attribute("style")!;
+
+        Assert.Equal("none", StyleValue(sourceStyle, "fillColor"));
+        Assert.Equal("none", StyleValue(sourceStyle, "strokeColor"));
+        Assert.Equal("none", StyleValue(edgeStyle, "strokeColor"));
+        Assert.DoesNotContain($"fillColor={theme.Shape(LocalFlowchartNodeShape.Process).Fill.ToHex()}", sourceStyle,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(ParseRgb(theme.Shape(LocalFlowchartNodeShape.Process).Fill.ToHex()), pixels);
+        Assert.DoesNotContain(ParseRgb(theme.Connector.ToHex()), pixels);
+    }
+
+    [Fact]
+    public void Diagram_ImportedPageBackgroundIsPreservedUnlessThemeOverridesIt()
+    {
+        var node = new LocalFlowchartNode("node", LocalFlowchartNodeShape.Process, "N", 1, 0,
+            ImportedGeometry: new LocalFlowchartImportedGeometry(0, 0, 120, 60),
+            ImportedStyle: "rounded=0;shadow=0;");
+        var document = new LocalFlowchartDocument("background", "background.drawio", [node], [],
+            ImportedBackground: "#123456");
+        Assert.True(ChartThemeCatalog.TryGet("blue-water", out var theme));
+
+        var plainPixels = PngPixels(LocalFlowchartPngRenderer.Render(document)).ToHashSet();
+        var tiledPixels = PngPixels(LocalFlowchartPngRenderer.RenderTiles(document, 256, 0).Single().Png).ToHashSet();
+        var themedPixels = PngPixels(LocalFlowchartPngRenderer.Render(document, theme: theme)).ToHashSet();
+
+        Assert.Contains(((byte)18, (byte)52, (byte)86), plainPixels);
+        Assert.Contains(((byte)18, (byte)52, (byte)86), tiledPixels);
+        Assert.DoesNotContain(((byte)18, (byte)52, (byte)86), themedPixels);
+        Assert.Contains(((byte)234, (byte)246, (byte)250), themedPixels);
     }
 
     [Fact]
@@ -333,4 +563,8 @@ public sealed class ChartThemeTests : IDisposable
             }
         }
     }
+
+    private static (byte Red, byte Green, byte Blue) ParseRgb(string hex) =>
+        (Convert.ToByte(hex.Substring(1, 2), 16), Convert.ToByte(hex.Substring(3, 2), 16),
+            Convert.ToByte(hex.Substring(5, 2), 16));
 }

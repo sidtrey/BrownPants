@@ -8,6 +8,47 @@ namespace BrownPants.Tests;
 
 public sealed class CallImpactAnalyzerTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void CompactChart_SeparatesThirteenBranchesAtCentralMethod(bool incoming, bool vertical)
+    {
+        var nodes = Enumerable.Range(0, 14).Select(i => new LocalFlowchartNode($"m{i}",
+            i == 0 ? LocalFlowchartNodeShape.End : LocalFlowchartNodeShape.Process,
+            i == 0 ? "Target: Renderer.Render" : $"Method {i}", 1, i)).ToArray();
+        var edges = Enumerable.Range(1, 13).Select(i => new LocalFlowchartEdge(incoming ? $"m{i}" : "m0",
+            incoming ? "m0" : $"m{i}", i == 3 ? "3 sites" : null, 1, i - 1)).ToArray();
+        var layout = LocalFlowchartLayoutEngine.Create(new("review", "source.cs", nodes, edges),
+            new(vertical ? LocalFlowchartDirection.TopDown : LocalFlowchartDirection.LeftToRight));
+        Assert.Equal(13, layout.Edges.Select(edge => incoming ? edge.Route[^1] : edge.Route[0]).Distinct().Count());
+        Assert.DoesNotContain(layout.Diagnostics!, item => item.Code is "connector-crossings" or "connector-overlaps"
+            or "endpoint-arrow-overlaps");
+    }
+
+    [Fact]
+    public void Callees_PreservesCallDirectionAndReportsUnexpandedDependencies()
+    {
+        var graph = CompileFixtureGraph();
+        var root = Assert.Single(graph.Declarations!, item => item.Symbol.Contains("CoreTests.Saves", StringComparison.Ordinal));
+        var result = CallTreeDiagramAnalyzer.Analyze(graph, root.Path, root.Symbol, 2, 100, outgoing: true);
+        Assert.True(result.IsComplete);
+        Assert.Equal("callees", result.Document.Id);
+        var node = Assert.Single(result.Document.Nodes, item => item.Shape == LocalFlowchartNodeShape.Start);
+        foreach (var label in new[] { "Call site: tests/CoreTests.cs:1:90 (hop 1)", "Service.Run",
+            "Call site: src/Service.cs:1:69 (hop 2)", "Core.Save" })
+        {
+            var edge = Assert.Single(result.Document.Edges, item => item.FromId == node.Id);
+            node = Assert.Single(result.Document.Nodes, item => item.Id == edge.ToId);
+            Assert.Equal(label, node.Label);
+        }
+        var limited = CallTreeDiagramAnalyzer.Analyze(graph, root.Path, root.Symbol, 1, 100, outgoing: true);
+        Assert.False(limited.IsComplete);
+        Assert.Contains(limited.Limitations, message => message.Contains("Callee traversal", StringComparison.Ordinal));
+        Assert.DoesNotContain(limited.Document.Nodes, item => item.Label == "Core.Save");
+    }
+
     [Fact]
     public void CallTree_UsesExactResolvedTargetAndMarksTestPathCallersAsCandidates()
     {
@@ -22,16 +63,47 @@ public sealed class CallImpactAnalyzerTests
         Assert.Equal(1, result.DirectCallerCount);
         Assert.Equal(1, result.TransitiveCallerCount);
         Assert.Equal(1, result.TestCandidateCount);
-        Assert.Contains(result.Document.Nodes, node => node.Label == "Call site: src/Service.cs:1 (hop 1)");
-        Assert.Contains(result.Document.Nodes, node => node.Label == "Call site: tests/CoreTests.cs:1 (hop 2)");
+        Assert.Contains(result.Document.Nodes, node => node.Label == "Call site: src/Service.cs:1:69 (hop 1)");
+        Assert.Contains(result.Document.Nodes, node => node.Label == "Call site: tests/CoreTests.cs:1:90 (hop 2)");
         Assert.Contains(result.Document.Nodes, node => node.Details?.Contains("Source: src/Service.cs:1", StringComparison.Ordinal) == true);
         Assert.Contains(result.Document.Nodes, node => node.Details?.Contains("Hop depth: 2", StringComparison.Ordinal) == true);
         Assert.Equal(4, result.Document.Edges.Count);
         Assert.Contains(result.Document.Nodes, node => node.Label.StartsWith("Test candidate:", StringComparison.Ordinal));
+        Assert.All(result.Document.Nodes, node => Assert.InRange(node.Label.Length, 1, LocalFlowchartParser.MaximumLabelLength));
+
+        var imported = LocalFlowchartDrawioParser.Parse(LocalFlowchartDrawioWriter.Write(result.Document), "callers.drawio");
+        Assert.Equal(result.Document.Nodes.Count, imported.Nodes.Count);
+        Assert.Equal(result.Document.Edges.Count, imported.Edges.Count);
 
         var layout = LocalFlowchartLayoutEngine.Create(result.Document);
         Assert.DoesNotContain(layout.Diagnostics ?? Array.Empty<LocalFlowchartLayoutDiagnostic>(),
             diagnostic => diagnostic.Code == "connector-crossings");
+    }
+
+    [Fact]
+    public void CallTree_DisambiguatesOverloadedMethodsThatCallTheSameTarget()
+    {
+        var trees = new[]
+        {
+            CSharpSyntaxTree.ParseText("namespace Demo; public class Core { public void Save() { } }", path: "src/Core.cs",
+                cancellationToken: TestContext.Current.CancellationToken),
+            CSharpSyntaxTree.ParseText("namespace Demo; public class Service { private Core core = new(); public void Run(int value) { core.Save(); } public void Run(string value) { core.Save(); } }", path: "src/Service.cs",
+                cancellationToken: TestContext.Current.CancellationToken)
+        };
+        var compilation = CSharpCompilation.Create("OverloadImpactFixture", trees,
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var semantic = CSharpSemanticAnalyzer.AnalyzeCompilations([("fixture.csproj", (Compilation)compilation)], 1, 100, ".");
+        var target = Assert.Single(semantic.Declarations!, declaration => declaration.Path == "src/Core.cs"
+            && declaration.Symbol.Contains("Core.Save", StringComparison.Ordinal));
+
+        var result = CallTreeDiagramAnalyzer.Analyze(semantic, "src/Core.cs", target.Symbol, 5, 100);
+        var overloads = result.Document.Nodes.Where(node => node.Details?.StartsWith("Compiler symbol: global::Demo.Service.Run", StringComparison.Ordinal) == true)
+            .Select(node => node.Label).ToArray();
+
+        Assert.Equal(2, overloads.Length);
+        Assert.Equal(2, overloads.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(overloads, label => Assert.Contains("#", label, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -473,6 +545,31 @@ public sealed class CallImpactAnalyzerTests
         Assert.Equal(3, report.NativeImpacts.Count);
         Assert.Equal(3, report.NativeImpacts.Select(item => item.RelationshipId).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(3, report.NativeImpacts.Max(item => item.Depth));
+    }
+
+    [Fact]
+    public void Analyze_FollowsChangedCSharpConsumerOutwardThroughCppCliWrapperToNativeCall()
+    {
+        var semantic = new CSharpSemanticAnalysis(0, 0, 0, 0, Array.Empty<CSharpResolvedCall>(),
+            Array.Empty<CSharpUnresolvedCall>(), Array.Empty<string>());
+        var native = new NativeFlowAnalysis(2, 2, 0, 0, 0, new[]
+        {
+            new NativeFlowRelation("consumer", "csharp-cppcli-call", "candidate", "consumer/LegacyConsumer.cs", 8,
+                "LegacyConsumer.Sort", "Bridge/StlClrLibrary.cpp", 7, "StlClrLibrary::Tools::BubbleSortNative",
+                null, 1, "StlClrLibrary.Tools tools; tools.BubbleSortNative(...)"),
+            new NativeFlowRelation("native", "qualified-native-call", "candidate", "Bridge/StlClrLibrary.cpp", 9,
+                "StlClrLibrary::Tools::BubbleSortNative", "Bridge/StlClrLibrary.cpp", 1, "Native::BubbleSort",
+                null, 1, "Native::BubbleSort() inside C++/CLI wrapper candidate")
+        }, Array.Empty<string>());
+
+        var report = CallImpactAnalyzer.Analyze(".", new[] { "consumer/LegacyConsumer.cs" },
+            new[] { "consumer/LegacyConsumer.cs", "Bridge/StlClrLibrary.cpp" }, semantic, 100, native);
+
+        Assert.True(report.IsComplete, string.Join(Environment.NewLine, report.Issues));
+        Assert.Equal(new[] { "consumer", "native" }, report.NativeImpacts.Select(item => item.RelationshipId));
+        Assert.Equal(new[] { 1, 2 }, report.NativeImpacts.Select(item => item.Depth));
+        Assert.All(report.NativeImpacts, item => Assert.Equal("consumer/LegacyConsumer.cs", item.ChangedPath));
+        Assert.All(report.NativeImpacts, item => Assert.Equal("native-lexical", item.EvidenceKind));
     }
 
     [Fact]

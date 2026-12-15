@@ -36,7 +36,14 @@ internal sealed record ChartTheme(
         Shapes.Values.All(shape => Text.ContrastRatio(shape.Fill) >= 4.5)
         && EdgeLabelText.ContrastRatio(EdgeLabelBackground) >= 4.5;
 
-    internal ChartShapeColors Shape(LocalFlowchartNodeShape shape) => Shapes[shape];
+    internal bool HasAccessibleConnectorContrast => Connector.ContrastRatio(Canvas) >= 3
+        && Shapes.Values.All(shape => Connector.ContrastRatio(shape.Fill) >= 3);
+
+    internal bool HasAccessibleShapeContrast => Shapes.Values.All(shape =>
+        shape.Stroke.ContrastRatio(shape.Fill) >= 3 && shape.Stroke.ContrastRatio(Canvas) >= 3);
+
+    internal ChartShapeColors Shape(LocalFlowchartNodeShape shape) => Shapes.TryGetValue(shape, out var colors)
+        ? colors : Shapes[LocalFlowchartNodeShape.Process];
 }
 
 internal static class ChartThemeCatalog
@@ -44,7 +51,7 @@ internal static class ChartThemeCatalog
     private static readonly IReadOnlyDictionary<string, ChartTheme> Themes =
         new Dictionary<string, ChartTheme>(StringComparer.OrdinalIgnoreCase)
         {
-            ["default"] = Create("default", "#f7f9fc", "#223146", "#7c8da4", "#f7f9fc", "#223146", "#e0e7f0",
+            ["default"] = Create("default", "#f7f9fc", "#223146", "#65758a", "#f7f9fc", "#223146", "#e0e7f0",
                 "#e0f5eb", "#e8f1fa", "#fff5d6", "#e4f3fd", "#e8f1ff", "#fff7e1", "#e0f5eb", "#243447"),
             ["blue-water"] = Create("blue-water", "#eaf6fa", "#16323d", "#28758c", "#ffffff", "#16323d", "#c9e1e7",
                 "#cdefe3", "#ffffff", "#cde8f5", "#c1e4ea", "#dceef3", "#e3f2f2", "#cdefe3", "#1f6475"),

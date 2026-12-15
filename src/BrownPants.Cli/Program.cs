@@ -41,7 +41,11 @@ public static class Program
             return RunPlacement(args.Skip(1).ToArray(), output, error);
 
         if (string.Equals(args[0], "investigate", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Contains("--symptom", StringComparer.Ordinal))
+                return BugResearchCommand.Run(args[1..], output, error);
             return RunInvestigation(args.Skip(1).ToArray(), output, error);
+        }
 
         if (string.Equals(args[0], "impact", StringComparison.OrdinalIgnoreCase))
             return RunImpact(args.Skip(1).ToArray(), output, error);
@@ -93,6 +97,7 @@ public static class Program
         var format = "markdown";
         var sampleLimit = 200;
         var analyzeSemantics = false;
+        var verifyTypeScriptSyntax = false;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--format")
@@ -115,6 +120,10 @@ public static class Program
             else if (args[index] == "--semantic")
             {
                 analyzeSemantics = true;
+            }
+            else if (args[index] == "--typescript-syntax")
+            {
+                verifyTypeScriptSyntax = true;
             }
             else if (args[index].StartsWith("-", StringComparison.Ordinal))
             {
@@ -141,7 +150,7 @@ public static class Program
 
         try
         {
-            var inventory = RepositoryScanner.Scan(path, sampleLimit, analyzeSemantics);
+            var inventory = RepositoryScanner.Scan(path, sampleLimit, analyzeSemantics, verifyTypeScriptSyntax);
             output.WriteLine(format == "json"
                 ? JsonSerializer.Serialize(inventory, new JsonSerializerOptions { WriteIndented = true })
                 : MarkdownReport.Render(inventory));
@@ -441,7 +450,7 @@ public static class Program
         {
             if (frameOperation.Equals("preview", StringComparison.OrdinalIgnoreCase))
             {
-                output.WriteLine("Usage: brownpants pr preview <repository> --feature <relative-feature-path> --repository <provider-repository> --source <branch> --target <branch> [--output <relative-path>] [--overwrite]");
+                output.WriteLine("Usage: brownpants pr preview <repository> --feature <relative-feature-path> --repository <provider-repository> --source <branch> --target <branch> [--compare] [--checks <relative.json>] [--output <relative-path>] [--overwrite]");
                 output.WriteLine("Creates a provider-independent local preview. It does not read credentials or access the network.");
                 return 0;
             }
@@ -456,12 +465,14 @@ public static class Program
         }
         if (command.Equals("inspect", StringComparison.OrdinalIgnoreCase))
         {
-            output.WriteLine("Usage: brownpants inspect [path] [--format markdown|json] [--limit 1..10000] [--semantic]");
+            output.WriteLine("Usage: brownpants inspect [path] [--format markdown|json] [--limit 1..10000] [--semantic] [--typescript-syntax]");
             output.WriteLine("  path                 Repository to inspect (default: current directory).");
             output.WriteLine("  --format             Report as markdown (default) or json.");
             output.WriteLine("  --limit              Maximum sampled entries, from 1 to 10000 (default: 200).");
             output.WriteLine("  --semantic           Opt in to MSBuild project loading and semantic call-target resolution.");
+            output.WriteLine("  --typescript-syntax  Opt in to a local Node.js TypeScript parser for JS/TS syntax only.");
             output.WriteLine("Without --semantic, invocation names are syntax-only and targets are not resolved.");
+            output.WriteLine("--typescript-syntax loads the repository-local TypeScript parser; it does not build or type-check.");
             output.WriteLine("Semantic reports include project coverage and compiler diagnostics; partial coverage is identified.");
             output.WriteLine("Semantic project evaluation may execute imported MSBuild targets.");
             return 0;
@@ -469,6 +480,8 @@ public static class Program
         if (command.Equals("investigate", StringComparison.OrdinalIgnoreCase))
         {
             output.WriteLine("Usage: brownpants investigate [path] --clue <text> [--clue <text> ...] [--format markdown|json] [--limit 1..10000]");
+            output.WriteLine(BugResearchCommand.Usage);
+            output.WriteLine("The optional method charts use Roslyn. Imported MSBuild targets may execute with --semantic.");
             output.WriteLine("  --clue               Literal identifier, error phrase, or path fragment; repeatable (up to 20).");
             output.WriteLine("  --format             Report as markdown (default) or json.");
             output.WriteLine("  --limit              Maximum sampled entries, from 1 to 10000 (default: 200).");
@@ -566,11 +579,12 @@ public static class Program
         output.WriteLine("  devops        Trace Azure DevOps work items and delivery references.");
         output.WriteLine("  pr            Prepare local evidence previews and create human-reviewed draft PRs.");
         output.WriteLine("  diagram       Render a local BrownPants flow block as PNG or diagrams.net XML.");
-        output.WriteLine("  chart         Render compiler-resolved callers or method control flow as local diagrams.");
+        output.WriteLine("  chart         Render callers, callees, method control flow or an offline review pack.");
         output.WriteLine("  winforms      Find syntax-based Windows Forms property-write candidates.");
         output.WriteLine("  models        Validate, report, or export task-based model profiles.");
-        output.WriteLine("Usage: brownpants inspect [path] [--format markdown|json] [--limit 1..10000] [--semantic]");
+        output.WriteLine("Usage: brownpants inspect [path] [--format markdown|json] [--limit 1..10000] [--semantic] [--typescript-syntax]");
         output.WriteLine("       brownpants investigate [path] --clue <text> [--clue <text> ...] [--format markdown|json] [--limit 1..10000]");
+        output.WriteLine(BugResearchCommand.Usage);
         output.WriteLine("       brownpants impact <repository> --changed <relative-source-path> [--changed <relative-source-path> ...] [--format markdown|json] [--limit 1..10000]");
         output.WriteLine("       brownpants evidence [repository] --format json [--limit 1..10000] [--semantic]");
         output.WriteLine("       brownpants instructions [path] [--source <relative-path>] [--section <anchor>] [--format markdown|json]");
@@ -579,11 +593,14 @@ public static class Program
         output.WriteLine("       brownpants frame validate <repository> <frame.md>");
         output.WriteLine("       brownpants placement --rule <text> [--scope repository|feature|unknown] [--durability enduring|feature|unknown] [--purpose principle|outcome|agent-workflow|mixed|unknown] [--format markdown|json]");
         output.WriteLine("       brownpants devops trace <repository> --feature <relative-feature-path> --online [--format markdown|json]");
-        output.WriteLine("       brownpants pr preview <repository> --feature <relative-feature-path> --repository <provider-repository> --source <branch> --target <branch> [--output <relative-path>]");
+        output.WriteLine("       brownpants pr preview <repository> --feature <relative-feature-path> --repository <provider-repository> --source <branch> --target <branch> [--compare] [--checks <relative.json>] [--output <relative-path>]");
         output.WriteLine("       brownpants pr create <repository> --provider github|gitlab|bitbucket --preview <relative-path> --repository <provider-repository> --source <branch> --target <branch> --confirm --online");
         output.WriteLine("       brownpants diagram <repository> <relative-input-path> --output <relative-path> [--input-format markdown|drawio] [--format png|drawio] [--overwrite]");
         output.WriteLine("       brownpants chart callers <repository> --source <relative.cs|vb> --method <exact-symbol> --semantic --output <relative.png|drawio>");
+        output.WriteLine("       brownpants chart callees <repository> --source <relative.cs|vb> --method <exact-symbol> --semantic --output <relative.png|drawio>");
         output.WriteLine("       brownpants chart flow <repository> --source <relative.cs|vb> --method <exact-symbol> --semantic --output <relative.png|drawio>");
+        output.WriteLine("       brownpants chart pack <repository> --source <relative.cs|vb> --method <exact-symbol> --semantic --output <new-directory> [--view <name>]");
+        output.WriteLine(BranchOwnershipCommand.Usage);
         output.WriteLine("       brownpants models <validate|report|export> [repository] [--policy <path>] [--format markdown|json] [--host vscode|claude|codex]");
         output.WriteLine("Run 'brownpants <command> --help' for command options. Use -h as an alias.");
         output.WriteLine("Use 'brownpants inspect --help' to understand syntax-only inventory and semantic target resolution.");

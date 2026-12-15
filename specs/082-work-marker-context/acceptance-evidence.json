@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "taskId": "T001",
+      "criterionIds": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "SC-001",
+        "SC-002"
+      ],
+      "verificationCommand": "dotnet test BrownPants.sln --filter FullyQualifiedName~RepositoryScannerTests",
+      "result": "passed",
+      "evidencePaths": [
+        "src/BrownPants.Cli/Analysis/WorkMarkerAnalyzer.cs",
+        "src/BrownPants.Cli/Analysis/RepositoryInventory.cs"
+      ]
+    },
+    {
+      "taskId": "T002",
+      "criterionIds": [
+        "AC-001",
+        "AC-002",
+        "AC-003",
+        "AC-004",
+        "AC-005",
+        "SC-001",
+        "SC-002"
+      ],
+      "verificationCommand": "dotnet test BrownPants.sln --filter FullyQualifiedName~RepositoryScannerTests",
+      "result": "passed",
+      "evidencePaths": [
+        "tests/BrownPants.Tests/RepositoryScannerTests.cs"
+      ]
+    },
+    {
+      "taskId": "T003",
+      "criterionIds": [
+        "AC-005",
+        "SC-003"
+      ],
+      "verificationCommand": "dotnet run --project src/BrownPants.Cli -- inspect $FULLMETALFILE_ROOT --format markdown --limit 10000",
+      "result": "passed",
+      "evidencePaths": [
+        "src/BrownPants.Cli/Output/MarkdownReport.cs",
+        "specs/082-work-marker-context/quickstart.md"
+      ]
+    },
+    {
+      "taskId": "T004",
+      "criterionIds": [
+        "SC-001",
+        "SC-002",
+        "SC-003",
+        "SC-004"
+      ],
+      "verificationCommand": "dotnet build BrownPants.sln; dotnet test BrownPants.sln; FullMetalFile Markdown/JSON inspection; acceptance hash and evidence validation",
+      "result": "passed",
+      "evidencePaths": [
+        "specs/082-work-marker-context/quickstart.md",
+        "specs/082-work-marker-context/acceptance-criteria.sha256",
+        "specs/082-work-marker-context/tasks.md"
+      ]
+    }
+  ]
+}

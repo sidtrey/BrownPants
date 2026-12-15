@@ -35,7 +35,11 @@ public sealed record PullRequestPreview(
     IReadOnlyList<PullRequestPreviewTask> Tasks,
     IReadOnlyList<PullRequestQaCriterion> QaHandoff,
     IReadOnlyList<AzureDevOpsDeliveryReference> DeliveryReferences,
-    IReadOnlyList<string> Gaps);
+    IReadOnlyList<string> Gaps)
+{
+    internal BranchOwnershipReport? Changes { get; init; }
+    internal RecordedCheck[]? Checks { get; init; }
+}
 
 public static class PullRequestPreviewAnalyzer
 {
@@ -190,7 +194,7 @@ public static class PullRequestPreviewAnalyzer
     {
         var builder = new StringBuilder();
         builder.AppendLine($"BrownPants feature `{featurePath}`. Acceptance criteria SHA-256: `{digest}`.");
-        builder.AppendLine($"Task evidence: {tasks.Count(task => task.Status == "Verified")}/{tasks.Count} verified.");
+        builder.AppendLine($"Task evidence: {tasks.Count(task => task.Status == "Verified")}/{tasks.Count} have recorded passes and existing evidence files. Commands were not rerun.");
         builder.AppendLine($"QA handoff: {qa.Count} acceptance criteria, {qa.Count(item => item.Gaps.Count > 0)} with guidance gaps.");
         if (refs.Count > 0)
         {

@@ -28,3 +28,41 @@ Both `--confirm` and `--online` are mandatory. BrownPants reads the token only a
 - Azure DevOps traceability and `devops pr create` remain separate. Azure work item IDs are not treated as GitHub issues.
 
 The implementation follows [GitHub's pull request creation API](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request). Fine-grained tokens require repository Pull requests write permission for that endpoint.
+## Recorded checks
+
+Use `pr preview --checks review.json` with any supported provider. Supply a repository-relative JSON file of at most 1 MiB with up to 500 checks. Use the first field of the feature's `acceptance-criteria.sha256` for `criteriaDigest`. When using `--compare`, set `headCommit` to the full commit ID that the results cover. The checked-out branch must match `--source` and the local target ref must exist. The preview compares the merge base to HEAD, omitting uncommitted changes. Without `--compare`, paths are user supplied.
+
+```json
+{
+  "schemaVersion": 1,
+  "criteriaDigest": "<acceptance SHA-256>",
+  "headCommit": "<full tested commit>",
+  "checks": [
+    {
+      "kind": "unit",
+      "result": "passed",
+      "instruction": "Run the order import tests",
+      "criterionIds": ["AC-001"],
+      "changedPaths": ["src/OrderImport.cs"],
+      "evidencePath": "TestResults/import.trx"
+    },
+    {
+      "kind": "integration",
+      "result": "passed",
+      "instruction": "Run the duplicate order fixture against staging",
+      "criterionIds": ["AC-001"],
+      "changedPaths": ["src/OrderImport.cs"],
+      "buildUrl": "https://ci.example.org/builds/42"
+    },
+    {
+      "kind": "manual",
+      "result": "pending",
+      "instruction": "Import the same order twice and check the displayed count",
+      "criterionIds": ["AC-001"],
+      "changedPaths": ["src/OrderImport.cs"]
+    }
+  ]
+}
+```
+
+Replace the example claims with observed results. Use `passed`, `failed`, `pending` or `skipped`. Each check needs an instruction, at least one acceptance ID and at least one normalized path. Passing claims require an existing local evidence file or an HTTPS build link without credentials or query parameters. BrownPants does not fetch links or execute checks. Missing categories, uncited criteria or compared paths, mismatched HEAD and nonpassing checks keep the preview incomplete. A stale acceptance digest rejects the checks file. The preview includes these details in its integrity digest. Review the saved text before any separate draft submission.

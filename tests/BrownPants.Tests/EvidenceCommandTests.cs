@@ -40,6 +40,83 @@ public sealed class EvidenceCommandTests : IDisposable
     }
 
     [Fact]
+    public void Evidence_ReportsCSharpFirstCppCliPathAndSelectsItForChangedConsumer()
+    {
+        Write("consumer/LegacyConsumer.csproj", """
+            <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+              <ItemGroup><Reference Include="StlClrLibrary, Version=1.0.0.0">
+                <HintPath>..\Bridge\debug\StlClrLibrary.dll</HintPath>
+              </Reference></ItemGroup>
+            </Project>
+            """);
+        Write("consumer/LegacyConsumer.cs", """
+            namespace StlClr_Sample
+            {
+                public sealed class LegacyConsumer
+                {
+                    public void Sort()
+                    {
+                        StlClrLibrary.Tools tools = new StlClrLibrary.Tools();
+                        tools.BubbleSortNative();
+                    }
+                }
+            }
+            """);
+        Write("Bridge/StlClrLibrary.vcxproj", "<Project><PropertyGroup><CLRSupport>true</CLRSupport><TargetName>StlClrLibrary</TargetName></PropertyGroup></Project>");
+        Write("Bridge/StlClrLibrary.cpp", """
+            namespace Native { void BubbleSort(); } void Native::BubbleSort() {}
+            namespace StlClrLibrary
+            {
+                public ref class Tools
+                {
+                public:
+                    void BubbleSortNative()
+                    {
+                        Native::BubbleSort();
+                    }
+                };
+            }
+            """);
+
+        var full = Run("evidence", _root, "--limit", "100");
+        var focused = Run("evidence", _root, "--changed", "consumer/LegacyConsumer.cs", "--limit", "100");
+        var markdown = Run("inspect", _root);
+
+        Assert.Equal(0, full.ExitCode);
+        Assert.Equal(0, focused.ExitCode);
+        Assert.Equal(0, markdown.ExitCode);
+        using var fullJson = JsonDocument.Parse(full.Output);
+        var findings = fullJson.RootElement.GetProperty("findings").EnumerateArray().ToArray();
+        var consumer = Assert.Single(findings, item => item.TryGetProperty("relationKind", out var kind)
+            && kind.GetString() == "csharp-cppcli-call");
+        Assert.Equal("candidate", consumer.GetProperty("status").GetString());
+        Assert.Equal("consumer/LegacyConsumer.cs", consumer.GetProperty("path").GetString());
+        Assert.Equal("Bridge/StlClrLibrary.cpp", consumer.GetProperty("targetPath").GetString());
+        Assert.Contains(findings, item => item.TryGetProperty("relationKind", out var kind)
+            && kind.GetString() == "qualified-native-call"
+            && item.GetProperty("sourceSymbol").GetString() == "StlClrLibrary::Tools::BubbleSortNative");
+
+        using var focusedJson = JsonDocument.Parse(focused.Output);
+        var focus = focusedJson.RootElement.GetProperty("focus");
+        Assert.False(focus.GetProperty("impactComplete").GetBoolean());
+        Assert.Contains(focus.GetProperty("impactIssues").EnumerateArray(), item =>
+            item.GetString()!.Contains("pass --semantic", StringComparison.Ordinal));
+        var focusedConsumer = Assert.Single(focusedJson.RootElement.GetProperty("findings").EnumerateArray(), item =>
+            item.TryGetProperty("relationKind", out var kind) && kind.GetString() == "csharp-cppcli-call");
+        Assert.Contains(focusedConsumer.GetProperty("matchedBy").EnumerateArray(), item =>
+            item.GetString()!.EndsWith(":native-caller-impact", StringComparison.Ordinal));
+        Assert.True(focusedJson.RootElement.GetProperty("findings").EnumerateArray().Any(item =>
+            item.TryGetProperty("relationKind", out var kind) && kind.GetString() == "qualified-native-call"
+            && item.GetProperty("matchedBy").EnumerateArray().Any(reason =>
+                reason.GetString()!.EndsWith(":native-caller-impact", StringComparison.Ordinal))), focused.Output);
+
+        Assert.Contains("Assembly Reference: `StlClrLibrary", markdown.Output, StringComparison.Ordinal);
+        Assert.Contains("HintPath: `..\\Bridge\\debug\\StlClrLibrary.dll`", markdown.Output, StringComparison.Ordinal);
+        Assert.Contains("csharp-cppcli-call [candidate]", markdown.Output, StringComparison.Ordinal);
+        Assert.Contains("C#-to-C++/CLI relationships are source/reference candidates", markdown.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Evidence_RepeatedCandidateGroupsPreserveRawFindings()
     {
         Write("src/SessionA.cs", """
@@ -259,6 +336,87 @@ public sealed class EvidenceCommandTests : IDisposable
 
         Assert.Equal(2, result.ExitCode);
         Assert.Contains("repository-relative", result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("app.js")]
+    [InlineData("view.jsx")]
+    [InlineData("module.mjs")]
+    [InlineData("legacy.cjs")]
+    [InlineData("model.ts")]
+    [InlineData("Capture.tsx")]
+    [InlineData("module.mts")]
+    [InlineData("legacy.cts")]
+    public void Evidence_FocusAcceptsSupportedJavaScriptAndTypeScriptChangedPaths(string fileName)
+    {
+        var relativePath = $"src/{fileName}";
+        Write(relativePath, "export function changedRecord() { return true; }");
+
+        var result = Run("evidence", _root, "--changed", relativePath, "--limit", "1000");
+
+        Assert.Equal(0, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Output);
+        var focus = Assert.Single(json.RootElement.GetProperty("focus").GetProperty("changedPaths").EnumerateArray());
+        Assert.True(focus.GetProperty("found").GetBoolean());
+        Assert.DoesNotContain(json.RootElement.GetProperty("focus").GetProperty("impactIssues").EnumerateArray(), item =>
+            item.GetString()!.Contains("Unsupported changed path", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Evidence_FocusByChangedTypeScriptTargetIncludesUniqueTsxCallerAsSyntaxCandidate()
+    {
+        Write("src/records.ts", "export function storeRecord() { return true; }");
+        Write("src/Capture.tsx", "import { storeRecord } from './records'; export function Capture() { storeRecord(); return null; }");
+
+        var result = Run("evidence", _root, "--changed", "src/records.ts", "--limit", "1000");
+
+        Assert.Equal(0, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Output);
+        var report = json.RootElement;
+        var focus = report.GetProperty("focus");
+        Assert.True(focus.GetProperty("impactComplete").GetBoolean());
+        var changedPath = Assert.Single(focus.GetProperty("changedPaths").EnumerateArray());
+        Assert.Equal(1, changedPath.GetProperty("callerImpactCount").GetInt32());
+        var caller = Assert.Single(report.GetProperty("findings").EnumerateArray(), item =>
+            item.GetProperty("path").GetString() == "src/Capture.tsx"
+            && item.GetProperty("category").GetString() == "javascript-typescript-call");
+        Assert.Equal("syntax-resolved", caller.GetProperty("status").GetString());
+        Assert.Equal("src/records.ts", caller.GetProperty("targetPath").GetString());
+        Assert.Contains(caller.GetProperty("matchedBy").EnumerateArray(), item =>
+            item.GetString()!.EndsWith(":syntax-caller-candidate", StringComparison.Ordinal));
+        Assert.Contains(report.GetProperty("limitations").EnumerateArray(), item =>
+            item.GetString()!.Contains("type checking, overload binding, and runtime dispatch", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Evidence_FocusWithMixedTypeScriptAndManagedPathsDoesNotSendTypeScriptToManagedAnalyzer()
+    {
+        Write("src/records.ts", "export function storeRecord() { return true; }");
+        Write("src/Capture.tsx", "import { storeRecord } from './records'; export function Capture() { storeRecord(); return null; }");
+        Write("src/Store.cs", "namespace Sample; public class Store { public void Save() { } }");
+
+        var result = Run("evidence", _root, "--changed", "src/records.ts", "--changed", "src/Store.cs", "--limit", "1000");
+
+        Assert.Equal(0, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Output);
+        Assert.Equal(2, json.RootElement.GetProperty("focus").GetProperty("changedPaths").GetArrayLength());
+        Assert.DoesNotContain(json.RootElement.GetProperty("focus").GetProperty("impactIssues").EnumerateArray(), item =>
+            item.GetString()!.Contains("supports C#", StringComparison.Ordinal));
+        Assert.Contains(json.RootElement.GetProperty("findings").EnumerateArray(), item =>
+            item.GetProperty("category").GetString() == "javascript-typescript-call"
+            && item.GetProperty("matchedBy").EnumerateArray().Any(reason =>
+                reason.GetString()!.EndsWith(":syntax-caller-candidate", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Evidence_FocusRejectsUnsupportedChangedSourceExtension()
+    {
+        Write("src/app.py", "def changed(): pass");
+
+        var result = Run("evidence", _root, "--changed", "src/app.py");
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("JavaScript, or TypeScript", result.Error, StringComparison.Ordinal);
     }
 
     [Fact]

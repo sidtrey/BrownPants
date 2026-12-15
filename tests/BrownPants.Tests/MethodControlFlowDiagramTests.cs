@@ -96,6 +96,29 @@ public sealed class MethodControlFlowDiagramTests
         """;
 
     [Fact]
+    public void BehaviorChart_UsesConditionLocationWhenBlockStartsWithAnotherStatement()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            namespace Demo;
+            public class Work
+            {
+                public int Run(int value)
+                {
+                    var next = value + 1;
+                    if (next > 5) return next;
+                    return 0;
+                }
+            }
+            """, path: "src/Work.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("Locations", [tree], References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var result = MethodControlFlowDiagramAnalyzer.Create(Analyze(compilation, "src/Work.cs").RequestedControlFlow!);
+        var decision = Assert.Single(result.Document.Nodes, node => node.Shape == LocalFlowchartNodeShape.Decision);
+        Assert.Contains("Branch source: src/Work.cs:7", decision.Details, StringComparison.Ordinal);
+        Assert.Equal([7, 7], result.Document.Edges.Where(edge => edge.FromId == decision.Id).Select(edge => edge.SourceLine));
+    }
+
+    [Fact]
     public void CSharpBehaviorChart_PreservesEveryRoslynBlockAndSuccessor()
     {
         var tree = CSharpSyntaxTree.ParseText(CSharpSource, path: "src/Work.cs",
@@ -118,6 +141,9 @@ public sealed class MethodControlFlowDiagramTests
         Assert.Contains(result.Document.Edges, edge => edge.Label is "throw" or "rethrow");
         Assert.Contains("Implicit runtime exceptions", result.Summary, StringComparison.Ordinal);
         Assert.All(result.Document.Nodes, node => Assert.DoesNotContain("...", node.Label, StringComparison.Ordinal));
+        Assert.All(result.Document.Nodes, node => Assert.InRange(node.Label.Length, 1, LocalFlowchartParser.MaximumLabelLength));
+        Assert.All(result.Document.Edges.Where(edge => edge.Label is not null), edge =>
+            Assert.InRange(edge.Label!.Length, 1, LocalFlowchartParser.MaximumLabelLength));
         Assert.All(result.Document.Nodes, node => Assert.All(node.Label, character => Assert.InRange(character, ' ', '~')));
         Assert.All(result.Document.Nodes, node => Assert.All(node.Label.Split(' '), word => Assert.True(word.Length <= 22)));
     }
@@ -142,6 +168,57 @@ public sealed class MethodControlFlowDiagramTests
     }
 
     [Fact]
+    public void BehaviorChart_GroupsLongStraightLineCfgsWithinTooltipLimits()
+    {
+        const int sequentialBlockCount = 10_000;
+        var blocks = new List<MethodControlFlowBlock>(sequentialBlockCount + 2)
+        {
+            new(0, "Entry", 1, [], null, "None", new(1, "Regular", false), null)
+        };
+        for (var ordinal = 1; ordinal <= sequentialBlockCount; ordinal++)
+            blocks.Add(new(ordinal, "Block", 1, ["value += 1;"], null, "None",
+                new(ordinal + 1, "Regular", false), null));
+        blocks.Add(new(sequentialBlockCount + 1, "Exit", 1, [], null, "None", null, null));
+        var snapshot = new MethodControlFlowSnapshot("Demo.Work.Run()", "src/Work.cs", 1,
+            LanguageNames.CSharp, blocks, null);
+
+        var result = MethodControlFlowDiagramAnalyzer.Create(snapshot);
+
+        Assert.Equal(sequentialBlockCount + 2, result.BlockCount);
+        Assert.True(result.Document.Nodes.Count > 3);
+        Assert.All(result.Document.Nodes, node => Assert.False(
+            LocalFlowchartParser.ExceedsUnicodeScalarLimit(node.Details, LocalFlowchartParser.MaximumDetailsLength)));
+        var representedOrdinals = result.Document.Nodes.SelectMany(node => node.Details!.Split('\n'))
+            .Where(line => line.StartsWith('B') && line.Contains(" (", StringComparison.Ordinal))
+            .Select(line => int.TryParse(line.AsSpan(1, line.IndexOf(' ') - 1), out var ordinal) ? ordinal : -1)
+            .Where(ordinal => ordinal >= 0).ToHashSet();
+        Assert.Equal(sequentialBlockCount + 2, representedOrdinals.Count);
+        Assert.All(result.Document.Edges, edge => Assert.InRange(edge.Details?.Length ?? 0, 1,
+            LocalFlowchartParser.MaximumDetailsLength));
+        var layout = LocalFlowchartLayoutEngine.Create(result.Document);
+        using var stream = new MemoryStream();
+        LocalFlowchartDrawioWriter.Write(result.Document, layout, stream);
+        var roundTrip = LocalFlowchartDrawioParser.Parse(stream.ToArray(), "long-control-flow.drawio");
+        Assert.Equal(result.Document.Nodes.Count, roundTrip.Nodes.Count);
+        Assert.Equal(result.Document.Edges.Count, roundTrip.Edges.Count);
+    }
+
+    [Fact]
+    public void BehaviorChart_ReportsMissingCfgSuccessorInsteadOfThrowingDictionaryError()
+    {
+        var snapshot = new MethodControlFlowSnapshot("Demo.Work.Run()", "src/Work.cs", 1,
+            LanguageNames.CSharp,
+            [new(0, "Entry", 1, [], null, "None", new(99, "Regular", false), null),
+                new(1, "Exit", 1, [], null, "None", null, null)], null);
+
+        var exception = Assert.Throws<LocalFlowchartFormatException>(() =>
+            MethodControlFlowDiagramAnalyzer.Create(snapshot));
+
+        Assert.Contains("Roslyn branch from block 0 points to missing block 99", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("KeyNotFoundException", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void VisualBasicBehaviorChart_PreservesEveryRoslynBlockAndSuccessor()
     {
         var tree = VisualBasicSyntaxTree.ParseText(VisualBasicSource, path: "src/Work.vb",
@@ -160,6 +237,9 @@ public sealed class MethodControlFlowDiagramTests
         Assert.True(result.DecisionCount >= 4);
         Assert.True(result.ExplicitThrowCount >= 1);
         Assert.All(result.Document.Nodes, node => Assert.DoesNotContain("...", node.Label, StringComparison.Ordinal));
+        Assert.All(result.Document.Nodes, node => Assert.InRange(node.Label.Length, 1, LocalFlowchartParser.MaximumLabelLength));
+        Assert.All(result.Document.Edges.Where(edge => edge.Label is not null), edge =>
+            Assert.InRange(edge.Label!.Length, 1, LocalFlowchartParser.MaximumLabelLength));
         Assert.Contains(result.Document.Edges, edge => edge.Label == "true");
         Assert.Contains(result.Document.Edges, edge => edge.Label == "false");
         Assert.Contains(result.Document.Edges, edge => edge.Label is "throw" or "rethrow");
@@ -218,6 +298,10 @@ public sealed class MethodControlFlowDiagramTests
                         if (value > 2) return Transform(value);
                         return Transform(value + 1);
                     }
+                    public void Validate(int value)
+                    {
+                        if (value < 0) throw new System.ArgumentException();
+                    }
                     private int Transform(int input) => input + 1;
                 }
                 """, Encoding.UTF8);
@@ -244,6 +328,49 @@ public sealed class MethodControlFlowDiagramTests
             var flowXml = XDocument.Load(Path.Combine(root, "out", "flow.drawio"));
             Assert.Equal("#eaf6fa", (string?)flowXml.Descendants("mxGraphModel").Single().Attribute("background"));
             Assert.Contains(flowXml.Descendants("mxCell"), cell => (string?)cell.Attribute("vertex") == "1");
+
+            var packArgs = new[] { "chart", "pack", root, "--source", "src/Work.cs", "--method", method.Symbol,
+                "--semantic", "--output", "out/review", "--theme", "blue-water" };
+            var packError = new StringWriter();
+            Assert.True(Program.Run(packArgs, TextWriter.Null, packError) == 0, packError.ToString());
+            var directory = Path.Combine(root, "out", "review");
+            var manifest = File.ReadAllText(Path.Combine(directory, "index.json"));
+            var overview = File.ReadAllText(Path.Combine(directory, "index.html"));
+            Assert.Contains("src/Work.cs:6", overview, StringComparison.Ordinal);
+            Assert.Contains("src/Work.cs:7", overview, StringComparison.Ordinal);
+            Assert.Contains("callees.png", overview, StringComparison.Ordinal);
+            Assert.Contains("2 sites", File.ReadAllText(Path.Combine(directory, "callees.drawio")), StringComparison.Ordinal);
+            using var index = System.Text.Json.JsonDocument.Parse(manifest);
+            var views = index.RootElement.GetProperty("Views").EnumerateArray().ToArray();
+            Assert.Equal("skipped", views.Single(view => view.GetProperty("Name").GetString() == "callers")
+                .GetProperty("Status").GetString());
+            foreach (var name in new[] { "callees", "flow" })
+            {
+                Assert.True(File.Exists(Path.Combine(directory, name + ".png")));
+                var xml = XDocument.Load(Path.Combine(directory, name + ".drawio"));
+                Assert.Equal("#eaf6fa", (string?)xml.Descendants("mxGraphModel").Single().Attribute("background"));
+            }
+            Assert.Equal(1, Program.Run(packArgs, TextWriter.Null, packError));
+            Assert.Equal(manifest, File.ReadAllText(Path.Combine(directory, "index.json")));
+
+            var validate = Assert.Single(declarations, item => item.Symbol.Contains(".Validate(", StringComparison.Ordinal));
+            var exit = Program.Run(["chart", "pack", root, "--source", "src/Work.cs", "--method", validate.Symbol,
+                "--semantic", "--output", "out/exits", "--view", "errors", "--tile-size", "300", "--overlap", "40"],
+                TextWriter.Null, packError);
+            Assert.True(exit == 0, packError.ToString());
+            var exits = Path.Combine(root, "out", "exits");
+            using var errors = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(exits, "index.json")));
+            var single = Assert.Single(errors.RootElement.GetProperty("Views").EnumerateArray());
+            Assert.Equal("errors", single.GetProperty("Name").GetString());
+            Assert.Contains(single.GetProperty("Branches").EnumerateArray(), branch =>
+                branch.GetProperty("Outcome").GetString() == "throw" && branch.GetProperty("Line").GetInt32() == 11);
+            var html = File.ReadAllText(Path.Combine(exits, "index.html"));
+            Assert.Contains("Compiler branches", html, StringComparison.Ordinal);
+            Assert.Contains("class=\"canvas\"", html, StringComparison.Ordinal);
+            Assert.Contains("Individual tiles", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
+            foreach (var file in single.GetProperty("Files").EnumerateArray())
+                Assert.Contains(file.GetString()!, html, StringComparison.Ordinal);
         }
         finally
         {
@@ -338,9 +465,15 @@ public sealed class MethodControlFlowDiagramTests
                 if (owner.Id != targetNode.Id)
                 {
                     expectedVisibleEdges++;
-                    Assert.Contains(result.Document.Edges, edge => edge.FromId == owner.Id
+                    var renderedEdges = result.Document.Edges.Where(edge => edge.FromId == owner.Id
                         && edge.ToId == targetNode.Id
-                        && edge.Details?.Contains(branch.Semantics, StringComparison.Ordinal) == true);
+                        && edge.Details?.Contains(branch.Semantics, StringComparison.Ordinal) == true).ToArray();
+                    Assert.NotEmpty(renderedEdges);
+                    if (block.BranchValue is not null && block.ConditionKind is "WhenTrue" or "WhenFalse")
+                    {
+                        var branchTakesCondition = branch.IsConditional == (block.ConditionKind == "WhenTrue");
+                        Assert.Contains(renderedEdges, edge => edge.Label == (branchTakesCondition ? "true" : "false"));
+                    }
                 }
             }
         }

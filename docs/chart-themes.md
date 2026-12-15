@@ -11,7 +11,7 @@ dotnet run --project src/BrownPants.Cli -- diagram . docs/flows/access-review.md
   --output TestResults/access-review-blue.png --theme blue-water
 ```
 
-The same option works with `chart callers` and `chart flow`. All tiles and their XML sidecars receive the selected palette. For BrownPants-authored charts, omitting the option uses the `default` palette and produces the same PNG/XML bytes as `--theme default`. Renderer correctness fixes can change historical image bytes; identical inputs and options remain deterministic. Imported diagrams keep their original XML colors unless a theme is explicitly requested.
+The same option works with `chart callers` and `chart flow`. All tiles and their XML sidecars receive the selected palette. For BrownPants-authored charts, omitting the option uses the `default` palette and produces the same PNG/XML bytes as `--theme default`. Renderer correctness fixes can change historical image bytes; identical inputs and options remain deterministic. Imported diagrams keep their original colors and page background unless a theme is explicitly requested. A selected theme replaces concrete imported colors and the page background in PNG and editable XML output; imported `none` color values continue to suppress that color.
 
 ## Provide a custom palette
 
@@ -34,12 +34,15 @@ An agent can create a small JSON file, review it, and pass its repository-relati
     "inputOutput": { "fill": "#C1E4EA", "stroke": "#1F6475" },
     "person": { "fill": "#DCEEF3", "stroke": "#1F6475" },
     "cloud": { "fill": "#E3F2F2", "stroke": "#1F6475" },
-    "end": { "fill": "#CDEFE3", "stroke": "#1F6475" }
+    "end": { "fill": "#CDEFE3", "stroke": "#1F6475" },
+    "hexagon": { "fill": "#D8EBF2", "stroke": "#1F6475" },
+    "triangle": { "fill": "#D1E8EE", "stroke": "#1F6475" },
+    "trapezoid": { "fill": "#DCEDF3", "stroke": "#1F6475" }
   }
 }
 ```
 
-Every color is six-digit `#RRGGBB`. All fields and shape roles are required. Node text and edge-label text must meet a 4.5:1 contrast ratio against their backgrounds. BrownPants rejects duplicate or unknown properties, unsupported versions, malformed colors, unreadable contrast, invalid UTF-8, and files larger than 16 KiB before writing output. Theme files must remain inside the selected repository and cannot pass through symbolic links.
+Every color is six-digit `#RRGGBB`. All canvas, text, connector, label, and seven core shape roles are required. `hexagon`, `triangle`, and `trapezoid` roles are optional; when omitted, they inherit the process fill and stroke so existing schema-v1 themes remain valid. Node text and edge-label text must meet a 4.5:1 contrast ratio against their backgrounds. Connector arrows and lines must meet a 3:1 contrast ratio against the canvas and every declared shape fill, keeping the direction cue visible where arrowheads meet target shapes. Each declared shape outline must meet 3:1 contrast against both its fill and the canvas. BrownPants rejects duplicate or unknown properties, unsupported versions, malformed colors, unreadable contrast, invalid UTF-8, and files larger than 16 KiB before writing output. Theme files must remain inside the selected repository and cannot pass through symbolic links.
 
 ```powershell
 dotnet run --project src/BrownPants.Cli -- diagram . docs/flows/access-review.md `

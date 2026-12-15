@@ -20,7 +20,7 @@
         <mxCell id="n28" value="Release complete" style="ellipse;perimeter=ellipsePerimeter;whiteSpace=wrap;html=0;fillColor=#e0f5eb;strokeColor=#243447;fontColor=#223146;" vertex="1" parent="1">
           <mxGeometry x="837" y="336" width="312" height="76" as="geometry" />
         </mxCell>
-        <mxCell id="e31" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;strokeColor=#7c8da4;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n25" target="n26">
+        <mxCell id="e31" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#65758a;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n25" target="n26">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="766" y="-36" as="point" />
@@ -28,7 +28,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e32" value="no" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;strokeColor=#7c8da4;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n26" target="n27">
+        <mxCell id="e32" value="no" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#65758a;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n26" target="n27">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="766" y="244" as="point" />
@@ -36,16 +36,16 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e33" value="recovery" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;strokeColor=#7c8da4;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n27" target="n2">
+        <mxCell id="e33" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;exitX=0.5;exitY=0;entryX=0.5;entryY=0;strokeColor=#65758a;fontColor=#223146;labelBackgroundColor=#f7f9fc;" tooltip="Original connector label: recovery" edge="1" parent="1" source="n27" target="n2">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="515" y="316" as="point" />
-              <mxPoint x="144" y="316" as="point" />
-              <mxPoint x="144" y="-4732" as="point" />
+              <mxPoint x="120" y="316" as="point" />
+              <mxPoint x="120" y="-4732" as="point" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e34" value="yes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;strokeColor=#7c8da4;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n26" target="n28">
+        <mxCell id="e34" value="yes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=0;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#65758a;fontColor=#223146;labelBackgroundColor=#f7f9fc;" edge="1" parent="1" source="n26" target="n28">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="766" y="246" as="point" />

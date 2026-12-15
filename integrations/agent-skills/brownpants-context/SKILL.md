@@ -40,6 +40,14 @@ The chart follows compiler-resolved callers only. It marks test paths as candida
 
 ## Request a method behavior diagram
 
+For a method review, after permission for semantic project evaluation, run `brownpants chart pack <repository> --source <relative.cs-or-vb-path> --method '<exact-symbol>' --semantic --output TestResults/review` with a fresh output directory. Imported MSBuild targets may execute. Read `index.json` for source locations, skipped views and limits. Share `index.html` with the reviewer. Repeated call sites share an arrow in the pack. Use `chart callees` with the caller chart options for a separate outgoing view with one node per site. Distinguish compiler bindings from runtime dispatch and test candidates from executed coverage.
+
+Choose one view with `--view callers|callees|entry|qa|factories|persistence|boundaries|retries|flow|errors`, or use the default `--view all`. Entry points come from the compiler. QA uses test paths. Focused views retain shortest connecting call paths and all matching sites within the depth and sample limits. Factory, persistence and retry matches can be name-based. UI dispatch and native imports indicate boundaries, with thread identity and native behavior unresolved. The errors view highlights explicit exception and termination exits within the full method graph. The offline index joins overlapping tiles for viewing, with an actual-size option and links to individual images and editable files.
+
+For branch review, run `brownpants chart ownership <repository> --base main --output TestResults/branch-review` with a local base ref and a new output directory. Open `index.html` for the map and expandable path evidence, or read `index.json` for commit IDs, project candidates, CODEOWNERS lines and historical authors. The comparison covers committed changes from the merge base through HEAD. Use repeated `--changed <relative-path>` instead of `--base` for a manual review against checkout rules without Git. Keep historical authors separate from declared reviewers.
+
+For a local mock PR, add `--compare` to `brownpants pr preview` to summarize committed paths on the checked-out source branch against the local target. Add `--checks <relative.json>` to attach observed unit, integration and hands-on results using the recorded checks format in the GitHub integration guide. Read incomplete previews even when the command returns 1. Report missing results and outstanding manual checks. Never treat a recorded claim as an executed test.
+
 When the user asks what one method does, use `brownpants chart flow` with its exact C#/VB symbol and repository-relative source path:
 
 ```text

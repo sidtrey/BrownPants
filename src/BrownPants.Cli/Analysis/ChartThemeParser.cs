@@ -22,6 +22,13 @@ internal static class ChartThemeParser
         ("end", LocalFlowchartNodeShape.End)
     ];
 
+    private static readonly (string Name, LocalFlowchartNodeShape Shape)[] OptionalShapeProperties =
+    [
+        ("hexagon", LocalFlowchartNodeShape.Hexagon),
+        ("triangle", LocalFlowchartNodeShape.Triangle),
+        ("trapezoid", LocalFlowchartNodeShape.Trapezoid)
+    ];
+
     private static readonly Regex NamePattern = new("^[A-Za-z0-9][A-Za-z0-9 _-]*$", RegexOptions.CultureInvariant);
     private static readonly Regex ColorPattern = new("^#[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant);
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
@@ -125,25 +132,45 @@ internal static class ChartThemeParser
             var edgeLabelText = ReadColor(root, "edgeLabelText", source);
             var shadow = ReadColor(root, "shadow", source);
             var shapeObject = Required(root, "shapes", source);
-            ValidateProperties(shapeObject, source, "shapes", ShapeProperties.Select(property => property.Name).ToArray());
+            var allShapeProperties = ShapeProperties.Concat(OptionalShapeProperties).ToArray();
+            ValidateProperties(shapeObject, source, "shapes", allShapeProperties.Select(property => property.Name).ToArray(),
+                requireAll: false);
+            ValidateRequiredProperties(shapeObject, source, "shapes", ShapeProperties.Select(property => property.Name).ToArray());
             var shapes = new Dictionary<LocalFlowchartNodeShape, ChartShapeColors>();
             foreach (var (propertyName, shape) in ShapeProperties)
             {
                 var shapeElement = Required(shapeObject, propertyName, source);
                 ValidateProperties(shapeElement, source, $"shapes.{propertyName}", ["fill", "stroke"]);
-                shapes.Add(shape, new ChartShapeColors(
-                    ReadColor(shapeElement, "fill", source, $"shapes.{propertyName}.fill"),
-                    ReadColor(shapeElement, "stroke", source, $"shapes.{propertyName}.stroke")));
+                shapes.Add(shape, ReadShapeColors(shapeElement, propertyName, source));
             }
+            foreach (var (propertyName, shape) in OptionalShapeProperties)
+                if (shapeObject.TryGetProperty(propertyName, out var shapeElement))
+                {
+                    ValidateProperties(shapeElement, source, $"shapes.{propertyName}", ["fill", "stroke"]);
+                    shapes.Add(shape, ReadShapeColors(shapeElement, propertyName, source));
+                }
 
             var theme = new ChartTheme(name, schemaVersion, canvas, text, connector, edgeLabelBackground, edgeLabelText, shadow, shapes);
-            foreach (var (propertyName, shape) in ShapeProperties)
+            foreach (var (shape, colors) in shapes)
             {
-                if (theme.Text.ContrastRatio(theme.Shape(shape).Fill) < 4.5)
+                var propertyName = allShapeProperties.First(property => property.Shape == shape).Name;
+                if (theme.Text.ContrastRatio(colors.Fill) < 4.5)
                     throw Error(source, $"text color must have at least 4.5:1 contrast against shapes.{propertyName}.fill");
+                if (colors.Stroke.ContrastRatio(colors.Fill) < 3)
+                    throw Error(source, $"shapes.{propertyName}.stroke must have at least 3:1 contrast against shapes.{propertyName}.fill");
+                if (colors.Stroke.ContrastRatio(theme.Canvas) < 3)
+                    throw Error(source, $"shapes.{propertyName}.stroke must have at least 3:1 contrast against canvas");
             }
             if (theme.EdgeLabelText.ContrastRatio(theme.EdgeLabelBackground) < 4.5)
                 throw Error(source, "edgeLabelText must have at least 4.5:1 contrast against edgeLabelBackground");
+            if (theme.Connector.ContrastRatio(theme.Canvas) < 3)
+                throw Error(source, "connector color must have at least 3:1 contrast against canvas");
+            foreach (var (shape, colors) in shapes)
+            {
+                var propertyName = allShapeProperties.First(property => property.Shape == shape).Name;
+                if (theme.Connector.ContrastRatio(colors.Fill) < 3)
+                    throw Error(source, $"connector color must have at least 3:1 contrast against shapes.{propertyName}.fill");
+            }
             return theme;
         }
         catch (JsonException exception)
@@ -195,6 +222,10 @@ internal static class ChartThemeParser
         return new ChartColor(Convert.ToByte(hex.Substring(1, 2), 16), Convert.ToByte(hex.Substring(3, 2), 16),
             Convert.ToByte(hex.Substring(5, 2), 16));
     }
+
+    private static ChartShapeColors ReadShapeColors(JsonElement element, string propertyName, string source) =>
+        new(ReadColor(element, "fill", source, $"shapes.{propertyName}.fill"),
+            ReadColor(element, "stroke", source, $"shapes.{propertyName}.stroke"));
 
     private static bool HasReparsePointAncestor(string path, string root)
     {

@@ -31,3 +31,12 @@
 - `pwsh -NoProfile -File scripts/acceptance-criteria-hash.ps1 -SpecPath specs/070-custom-chart-themes/spec.md` — passed with digest `8b30d793e140dd3ff5192bf034aac6e171cef010ac47396a40e4bdd8c00a8eee`.
 - `pwsh -NoProfile -File scripts/check-acceptance-evidence.ps1 -RepositoryRoot . -SpecPath specs/070-custom-chart-themes/spec.md -TasksPath specs/070-custom-chart-themes/tasks.md -EvidencePath specs/070-custom-chart-themes/acceptance-evidence.json` — passed; 12 tasks map to all 13 criteria.
 - `git diff --check` — passed; Git emitted only line-ending conversion warnings for existing modified files.
+
+## Extended flowchart shape roles
+
+- Schema-v1 custom themes now accept optional `hexagon`, `triangle`, and `trapezoid` fill/stroke roles. Themes that omit them keep the existing process-role fallback, preserving compatibility with existing files. Contrast checks include each extended role when present.
+- Updated the Blue Water fixture and documentation; the CLI regression verifies all three fills in PNG pixels and editable XML. A parser regression verifies legacy schema-v1 fallback.
+- `dotnet test tests/BrownPants.Tests/BrownPants.Tests.csproj --no-restore --filter FullyQualifiedName~ChartThemeTests` — passed, 24/24 before the imported Draw.io regression was added; that regression passed separately, 1/1.
+- `dotnet test BrownPants.sln --no-restore` — passed, 720/720; `dotnet build BrownPants.sln --no-restore` — passed with 0 warnings and 0 errors.
+- Acceptance hash remains `8b30d793e140dd3ff5192bf034aac6e171cef010ac47396a40e4bdd8c00a8eee`; acceptance evidence verifies 13 tasks and 13 criteria.
+- `git diff --check` — passed; Git emitted only line-ending conversion warnings for modified files.
