@@ -22,16 +22,16 @@ To explore without installing an extension, [follow two import paths](first-inve
 
 ## Install the released tool
 
-The [0.3.0 release](https://github.com/sidtrey/BrownPants/releases/tag/v0.3.0) includes a .NET tool package. Download [BrownPants.Cli.0.3.0.nupkg](https://github.com/sidtrey/BrownPants/releases/download/v0.3.0/BrownPants.Cli.0.3.0.nupkg) into a folder called `release` in your current directory. With the .NET 10 SDK installed, run the following commands.
+The [0.4.0 release](https://github.com/sidtrey/BrownPants/releases/tag/v0.4.0) includes a .NET tool package. Download [BrownPants.Cli.0.4.0.nupkg](https://github.com/sidtrey/BrownPants/releases/download/v0.4.0/BrownPants.Cli.0.4.0.nupkg) into a folder called `release` in your current directory. With the .NET 10 SDK installed, run the following commands.
 
 ```sh
-dotnet tool install --global --add-source ./release BrownPants.Cli --version 0.3.0
+dotnet tool install --global --add-source ./release BrownPants.Cli --version 0.4.0
 brownpants inspect .
 ```
 
 Run `brownpants inspect .` from whichever project you want to explore. For restricted networks, see [using an approved NuGet mirror](commands.md#use-an-approved-nuget-mirror).
 
-The guides describe the current source tree. To try newer features such as local diagram rendering, follow the [source quick start](../README.md#quick-start). See [release notes for 0.3.0](releases/0.3.0.md) for packaged features.
+See [sprint handoffs](sprint-handoffs.md) and the [restricted pilot](restricted-pilot.md). See [release notes for 0.4.0](releases/0.4.0.md) for packaged features.
 
 ## Review a feature with your team
 
