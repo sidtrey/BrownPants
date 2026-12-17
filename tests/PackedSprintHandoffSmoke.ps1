@@ -63,7 +63,9 @@ try {
         throw 'Task file metadata or aggregate disclosure check failed.'
     }
     $pointerHash = (Get-FileHash -LiteralPath '.specify/feature.json').Hash
-    foreach ($override in @('specs/stock', $stock.FullName)) {
+    # macOS temp paths use /var, while native tools see /private/var as their working directory.
+    $absoluteStock = if ($IsMacOS) { Join-Path (& /bin/pwd -P) 'specs/stock' } else { $stock.FullName }
+    foreach ($override in @('specs/stock', $absoluteStock)) {
         $env:SPECIFY_FEATURE_DIRECTORY = $override
         $selected = & $tool workbench . --handoff review --counts-only | Out-String
         if ($LASTEXITCODE -or -not $selected.Contains('No acceptance ledger')) {
