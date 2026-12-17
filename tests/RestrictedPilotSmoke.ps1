@@ -6,10 +6,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $temp = [IO.Directory]::CreateTempSubdirectory('brownpants pilot ')
 $oldCache = $env:NUGET_PACKAGES
 try {
-    $archive = Join-Path $temp.FullName 'BrownPants-pilot.zip'
+    # Use the physical temp directory so export checks never traverse the macOS /var link.
+    $pilotRoot = if ($IsMacOS) { & /usr/bin/realpath $temp.FullName } else { $temp.FullName }
+    if (-not $pilotRoot) { throw 'Could not resolve the pilot directory.' }
+    $archive = Join-Path $pilotRoot 'BrownPants-pilot.zip'
     $digest = & (Join-Path $root 'scripts/New-RestrictedPilot.ps1') -PackagePath $PackagePath -OutputPath $archive
     if ($digest.Hash -ne (Get-FileHash -LiteralPath $archive).Hash) { throw 'Pilot digest mismatch.' }
-    $pilot = Join-Path $temp.FullName 'extracted'
+    $pilot = Join-Path $pilotRoot 'extracted'
     Expand-Archive -LiteralPath $archive -DestinationPath $pilot
     $files = @(Get-ChildItem -LiteralPath $pilot -File -Recurse -Force)
     if ($files.Count -ne 17) { throw "Review unexpected pilot archive membership ($($files.Count) files)." }
@@ -35,7 +38,7 @@ try {
     if ($LASTEXITCODE) { throw 'Pilot installation failed.' }
     $exe = if ($IsWindows) { 'brownpants.exe' } else { 'brownpants' }
     & (Join-Path $pilot 'tests/PackedSprintHandoffSmoke.ps1') -ToolPath (Join-Path $tools $exe)
-    $project = Join-Path $temp.FullName 'copilot project'
+    $project = Join-Path $pilotRoot 'copilot project'
     $setup = Join-Path $pilot 'scripts/New-CopilotPilotProject.ps1'
     $beforePath = $env:PATH
     $beforeLocation = (Get-Location).Path
@@ -53,7 +56,7 @@ try {
     $demo = Join-Path $pilot 'examples/sprint-review'
     $tool = Join-Path $tools $exe
     $export = Join-Path $pilot 'scripts/Export-ReviewExcerpt.ps1'
-    $excerpt = Join-Path $temp.FullName 'aggregate only'
+    $excerpt = Join-Path $pilotRoot 'aggregate only'
     & $export -ToolPath $tool -Repository $pilot -Feature examples/sprint-review -OutputDirectory $excerpt
     $review = Get-Content -LiteralPath (Join-Path $excerpt 'review.md') -Raw
     if (@(Get-ChildItem -LiteralPath $excerpt -Force).Count -ne 1 -or
@@ -61,7 +64,7 @@ try {
         $review -match 'AC-002|T002|US1|CheckoutFixture|payment|synthetic-check|\.csproj' -or $review.Contains($pilot)) {
         throw 'Aggregate excerpt disclosure or coverage check failed.'
     }
-    $invalidExcerpt = Join-Path $temp.FullName 'ambiguous ledger'
+    $invalidExcerpt = Join-Path $pilotRoot 'ambiguous ledger'
     '{"tasks":[{"taskId":"T002","result":"failed","result":"passed"}]}' |
         Set-Content -LiteralPath (Join-Path $project 'examples/sprint-review/acceptance-evidence.json')
     & $export -ToolPath $tool -Repository $project -Feature examples/sprint-review -OutputDirectory $invalidExcerpt
@@ -86,7 +89,7 @@ try {
         -not $leads.Contains('tests/RetryPaymentCheck.cs:')) { throw 'Retry investigation lost source or test leads.' }
     $run = Join-Path $pilot 'comparison'
     & (Join-Path $pilot 'scripts/Invoke-RetryPilot.ps1') -ToolPath $tool -OutputDirectory $run
-    $presentation = Join-Path $temp.FullName 'presentation'
+    $presentation = Join-Path $pilotRoot 'presentation'
     Expand-Archive -LiteralPath (Join-Path $run 'BrownPants-offline-demo.zip') -DestinationPath $presentation
     $expectedFiles = @('index.html','legacy.html','candidate.html','changes.txt','legacy/handoff.txt','candidate/handoff.txt')
     $actualFiles = @(Get-ChildItem -LiteralPath $presentation -File -Recurse -Force)
