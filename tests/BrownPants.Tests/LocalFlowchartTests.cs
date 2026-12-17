@@ -2871,7 +2871,9 @@ public sealed class LocalFlowchartTests : IDisposable
     {
         Write("Demo.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
         Write("src/Core.cs", "namespace Demo; public class Core { public void Save() { } }");
-        var longSourcePath = $"src/{string.Concat(Enumerable.Repeat("😀", 90))}.cs";
+        // Keep the long Unicode path while staying below 255 UTF-8 bytes per component.
+        var segment = string.Concat(Enumerable.Repeat("😀", 45));
+        var longSourcePath = $"src/{segment}/{segment}.cs";
         Write(longSourcePath, "namespace Demo; public class Service { public void Run(Core core) { core.Save(); core.Save(); } }");
         var output = new StringWriter();
         var error = new StringWriter();
