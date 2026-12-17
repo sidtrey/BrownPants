@@ -7,7 +7,10 @@ $temp = [IO.Directory]::CreateTempSubdirectory('brownpants pilot ')
 $oldCache = $env:NUGET_PACKAGES
 try {
     # Use the physical temp directory so export checks never traverse the macOS /var link.
-    $pilotRoot = if ($IsMacOS) { & /usr/bin/realpath $temp.FullName } else { $temp.FullName }
+    $pilotRoot = if ($IsMacOS) {
+        Push-Location -LiteralPath $temp.FullName
+        try { & /bin/pwd -P } finally { Pop-Location }
+    } else { $temp.FullName }
     if (-not $pilotRoot) { throw 'Could not resolve the pilot directory.' }
     $archive = Join-Path $pilotRoot 'BrownPants-pilot.zip'
     $digest = & (Join-Path $root 'scripts/New-RestrictedPilot.ps1') -PackagePath $PackagePath -OutputPath $archive
