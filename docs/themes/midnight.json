@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "name": "Midnight",
+  "canvas": "#101C2C",
+  "text": "#F5FAFF",
+  "connector": "#87D9E9",
+  "edgeLabelBackground": "#243C56",
+  "edgeLabelText": "#F5FAFF",
+  "shadow": "#09121F",
+  "shapes": {
+    "start": {
+      "fill": "#243E64",
+      "stroke": "#89B9FF"
+    },
+    "process": {
+      "fill": "#1B3049",
+      "stroke": "#87B1E3"
+    },
+    "decision": {
+      "fill": "#503B21",
+      "stroke": "#FFCC78"
+    },
+    "inputOutput": {
+      "fill": "#1B3049",
+      "stroke": "#87B1E3"
+    },
+    "person": {
+      "fill": "#1B3049",
+      "stroke": "#87B1E3"
+    },
+    "cloud": {
+      "fill": "#1B3049",
+      "stroke": "#87B1E3"
+    },
+    "end": {
+      "fill": "#10443F",
+      "stroke": "#70E0C3"
+    }
+  }
+}

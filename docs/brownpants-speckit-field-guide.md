@@ -82,7 +82,8 @@ These examples describe the current CLI in this checkout. If an older installed 
 Reports go to the terminal by default. Save a report only when you need a file to review or hand to an approved agent:
 
 ```powershell
-brownpants evidence . --clue "OrderImportWorkflow" --format markdown --limit 20 > TestResults/order-import-evidence.md
+New-Item -ItemType Directory -Force TestResults | Out-Null
+brownpants evidence . --clue "OrderImportWorkflow" --format json --limit 20 > TestResults/order-import-evidence.json
 ```
 
 `TestResults/` is ignored by Git and excluded from normal repository inventory. Reports can still reveal paths, project structure, symbols, and source evidence; review them before sharing. Default inspection is local and read-only. It does not call an AI service, build projects, or modify source files.
@@ -269,7 +270,7 @@ If your agent does not show the commands, verify the installation and refresh/re
 specify extension list
 ```
 
-From the BrownPants source checkout, replace the placeholder with that checkout’s path to install the local extension into a target project:
+From your target Spec Kit project, replace the placeholder with the path to your BrownPants checkout.
 
 ```powershell
 specify extension add <path-to-brownpants>/integrations/speckit --dev

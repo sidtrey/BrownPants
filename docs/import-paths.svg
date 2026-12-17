@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 268" width="860" height="268" role="img" aria-labelledby="title desc">
+  <title id="title">Two ways to reach the batch save</title>
+  <desc id="desc">ImportBatch calls Save directly. ImportMapped calls SaveMapped, which reaches the same Save overload. The checks are in Program.cs at lines 16 and 23.</desc>
+  <defs>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#27384b"/></pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#68ddc2" d="M0 0L10 5 0 10Z"/></marker>
+  </defs>
+  <rect width="860" height="268" rx="16" fill="#101c2c"/>
+  <rect width="860" height="268" rx="16" fill="url(#dots)"/>
+  <g font-family="Arial, sans-serif">
+    <g font-size="13" font-weight="bold" letter-spacing="1.6" fill="#b0c3dc">
+      <text x="30" y="36">ORDER IMPORTS</text>
+      <text x="317" y="36">FORWARDING CALL</text>
+      <text x="597" y="36" fill="#80e7cf">SHARED OVERLOAD</text>
+    </g>
+    <g stroke="#68ddc2" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+      <path d="M243 94H532Q548 94 548 110V114Q548 130 564 130H592"/>
+      <path d="M243 199H311"/>
+      <path d="M505 199H532Q548 199 548 183V179Q548 163 564 163H592"/>
+    </g>
+    <g fill="#1b2d44" stroke="#49627f">
+      <rect x="30" y="57" width="213" height="74" rx="10"/>
+      <rect x="30" y="162" width="213" height="74" rx="10"/>
+      <rect x="317" y="162" width="188" height="74" rx="10"/>
+      <rect x="597" y="96" width="233" height="101" rx="10" fill="#123b3c" stroke="#68ddc2" stroke-width="2"/>
+    </g>
+    <g font-family="Consolas, monospace" font-size="20" font-weight="bold" fill="#f4f8ff">
+      <text x="48" y="89">ImportBatch</text>
+      <text x="48" y="194">ImportMapped</text>
+      <text x="335" y="194">SaveMapped</text>
+      <text x="616" y="138" fill="#9cf4df">Save(items)</text>
+    </g>
+    <g font-size="15" fill="#c6d5e9">
+      <text x="48" y="113">Test · Program.cs:16</text>
+      <text x="48" y="218">Test · Program.cs:23</text>
+      <text x="335" y="218">Converts each row</text>
+      <text x="616" y="166" fill="#c0eee4">OrderRepository.cs:13</text>
+    </g>
+  </g>
+</svg>
