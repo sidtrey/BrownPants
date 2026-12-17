@@ -9,7 +9,7 @@ This adapter provides a repository-shareable, manually invoked context workflow 
 - **VS Code Copilot Agent mode**: this harness uses agent skills and does not load `.prompt.md` files. Install the shared skill with `integrations/agent-skills/Install.ps1 -Agent copilot`; see the [agent skill guide](../agent-skills/README.md).
 - **Visual Studio 2026 18.5 or later**: Copilot agent mode discovers workspace agent skills; use the shared skill installer. Earlier Visual Studio versions can use this prompt adapter.
 
-Prompt and skill discovery, selection, and terminal execution depend on host version, settings, and organization policy. Skill discovery does not guarantee that the agent activates it. The workflow never bypasses a denied capability. If the agent cannot run terminal commands, the developer can run BrownPants from an approved local shell and paste the report into chat.
+Prompt and skill discovery, selection, and terminal execution depend on host version, settings, and organization policy. Skill discovery does not guarantee that the agent activates it. The workflow never bypasses a denied capability. If the agent cannot run terminal commands, the developer can run BrownPants from an approved local shell and share only a redacted excerpt if policy permits.
 
 ## Install
 

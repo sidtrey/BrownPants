@@ -122,6 +122,13 @@ jobs:
           BROWNPANTS_REQUIRE_SPECKIT: 'true'
         run: ./tests/SpeckitExtensionTests.ps1
 
+      - name: Check extension ZIP installation and profile switch over loopback
+        shell: pwsh
+        run: |
+          $archive = & ./scripts/New-SpecKitRelease.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'brownpants-extension')
+          python ./tests/speckit_release_smoke.py $archive.Path
+          if ($LASTEXITCODE -ne 0) { throw 'Spec Kit URL installer check failed.' }
+
       - name: Check OpenSpec installer
         shell: pwsh
         run: ./tests/OpenSpecInstallerTests.ps1
@@ -144,6 +151,10 @@ jobs:
 
       - name: Pack .NET tool
         run: dotnet pack src/BrownPants.Cli --configuration Release --no-build --output ./artifacts
+
+      - name: Test restricted pilot archive with isolated package cache
+        shell: pwsh
+        run: ./tests/RestrictedPilotSmoke.ps1 -PackagePath ./artifacts/BrownPants.Cli.0.4.0.nupkg
 
       - name: Smoke-test packed .NET tool
         shell: pwsh
@@ -180,6 +191,10 @@ jobs:
           $tool = Join-Path $toolPath $toolName
           & $tool --help
           if ($LASTEXITCODE -ne 0) { throw "Packed tool help failed with exit code $LASTEXITCODE." }
+          & pwsh -NoProfile -File ./scripts/Measure-SprintHandoffs.ps1 -ToolPath $tool
+          if ($LASTEXITCODE -ne 0) { throw "Packed sprint handoff corpus check failed with exit code $LASTEXITCODE." }
+          & pwsh -NoProfile -File ./tests/PackedSprintHandoffSmoke.ps1 -ToolPath $tool
+          if ($LASTEXITCODE -ne 0) { throw "Packed sprint handoff smoke failed with exit code $LASTEXITCODE." }
           & pwsh -NoProfile -File ./tests/PackedModelRoutingSmoke.ps1 -ToolPath $tool
           if ($LASTEXITCODE -ne 0) { throw "Packed tool model CLI smoke failed with exit code $LASTEXITCODE." }
           & pwsh -NoProfile -File ./tests/PackedGitHubPullRequestSmoke.ps1 -ToolPath $tool

@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: brownpants
   name: BrownPants
-  version: 0.3.0
+  version: 0.4.0
   description: Ground the Spec Kit lifecycle in deterministic repository evidence.
   author: BrownPants contributors
   repository: "__BROWNPANTS_REPOSITORY_URL__"
@@ -17,6 +17,9 @@ provides:
     - name: speckit.brownpants.context
       file: commands/context.md
       description: Inspect the existing repository and ground Spec Kit lifecycle steps in evidence.
+    - name: speckit.brownpants.handoff
+      file: commands/handoff.md
+      description: Summarize a sprint phase with aggregate Spec Kit evidence.
     - name: speckit.brownpants.bug-evidence
       file: commands/bug-evidence.md
       description: Find safe BrownPants repository leads during Spec Kit bug assessment.

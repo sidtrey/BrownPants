@@ -1,0 +1,19 @@
+schema_version: "1.0"
+
+extension:
+  id: brownpants
+  name: BrownPants Status Only
+  version: 0.4.0
+  description: Request aggregate sprint status on demand without lifecycle hooks.
+  author: BrownPants contributors
+  repository: "https://github.com/sidtrey/BrownPants"
+  license: "Apache-2.0"
+
+requires:
+  speckit_version: ">=1.0.0"
+
+provides:
+  commands:
+    - name: speckit.brownpants.handoff
+      file: commands/handoff.md
+      description: Summarize a sprint phase with aggregate Spec Kit evidence.

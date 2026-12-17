@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PathMap>$(MSBuildProjectDirectory)=/_/checkout</PathMap>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/PaymentAdapter.cs" />
+    <Compile Include="tests/RetryPaymentCheck.cs" />
+  </ItemGroup>
+</Project>

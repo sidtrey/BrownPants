@@ -507,9 +507,16 @@ public static class Program
         }
         if (command.Equals("workbench", StringComparison.OrdinalIgnoreCase))
         {
-            output.WriteLine("Usage: brownpants workbench [repository] [--engine speckit|openspec] [--feature <relative-feature-directory>] [--output <relative-html-path>] [--overwrite]");
+            output.WriteLine("Usage: brownpants workbench [repository] [--handoff <phase> [--previous-feature <directory>] [--counts-only] [--check-task-files]] [--engine speckit|openspec] [--feature <relative-feature-directory>] [--output <relative-html-path>] [--overwrite]");
             output.WriteLine("  --engine            Workflow format (default: speckit; OpenSpec supports openspec/changes/<name>).");
             output.WriteLine("  --feature           Feature/change directory for the selected --engine; OpenSpec paths use openspec/changes/<name>.");
+            output.WriteLine("  Spec Kit selection: --feature, then SPECIFY_FEATURE_DIRECTORY, then .specify/feature.json. No pointer writes.");
+            output.WriteLine("  --save-checkpoint <name>  Save local Spec Kit comparison data instead of HTML. Never overwrites.");
+            output.WriteLine("  --since-checkpoint <name> Compare a handoff with a saved checkpoint of this feature.");
+            output.WriteLine("  --previous-feature  Compare a handoff with an earlier repository-relative Spec Kit feature snapshot.");
+            output.WriteLine("  --check-task-files  Check metadata for up to 200 inline code file references in Spec Kit tasks.");
+            output.WriteLine("  --counts-only       Omit task and criterion IDs from a handoff.");
+            output.WriteLine("  --handoff           Print a Spec Kit brief for refine, plan, implement, review, or retro instead of writing HTML.");
             output.WriteLine("  --output            HTML path under the repository (default: TestResults/brownpants-workbench.html).");
             output.WriteLine("  --overwrite         Replace an existing report; feature artifacts remain protected.");
             output.WriteLine("The report opens directly from disk, makes no network requests, and exports review notes without changing feature files.");
@@ -588,7 +595,7 @@ public static class Program
         output.WriteLine("       brownpants impact <repository> --changed <relative-source-path> [--changed <relative-source-path> ...] [--format markdown|json] [--limit 1..10000]");
         output.WriteLine("       brownpants evidence [repository] --format json [--limit 1..10000] [--semantic]");
         output.WriteLine("       brownpants instructions [path] [--source <relative-path>] [--section <anchor>] [--format markdown|json]");
-        output.WriteLine("       brownpants workbench [repository] [--engine speckit|openspec] [--feature <relative-feature-directory>] [--output <relative-html-path>] [--overwrite]");
+        output.WriteLine("       brownpants workbench [repository] [--handoff <phase> [--previous-feature <directory>] [--counts-only] [--check-task-files]] [--engine speckit|openspec] [--feature <relative-feature-directory>] [--output <relative-html-path>] [--overwrite]");
         output.WriteLine("       brownpants frame create <repository> <draft.json> <output.md> [--overwrite]");
         output.WriteLine("       brownpants frame validate <repository> <frame.md>");
         output.WriteLine("       brownpants placement --rule <text> [--scope repository|feature|unknown] [--durability enduring|feature|unknown] [--purpose principle|outcome|agent-workflow|mixed|unknown] [--format markdown|json]");
@@ -611,6 +618,13 @@ public static class Program
         var repository = Directory.GetCurrentDirectory();
         var repositoryProvided = false;
         var engine = "speckit";
+        string? phase = null;
+        var countsOnly = false;
+        var checkTaskFiles = false;
+        string? saveCheckpoint = null;
+        string? sinceCheckpoint = null;
+        string? previousFeature = null;
+        var briefRequested = args.Contains("--since-checkpoint") || args.Contains("--save-checkpoint") || args.Contains("--previous-feature") || args.Contains("--check-task-files") || args.Contains("--handoff") || args.Contains("--counts-only");
         var engineProvided = false;
         string? feature = null;
         var outputPath = "TestResults/brownpants-workbench.html";
@@ -620,20 +634,44 @@ public static class Program
         for (var index = 0; index < args.Length; index++)
         {
             var argument = args[index];
-            if (argument is "--engine" or "--feature" or "--output")
+            if (argument is "--save-checkpoint" or "--since-checkpoint" or "--previous-feature" or "--handoff" or "--engine" or "--feature" or "--output")
             {
                 if (++index >= args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                 {
                     error.WriteLine($"Missing value for {argument}.");
                     return 2;
                 }
-                if (argument == "--engine")
+                if (argument == "--save-checkpoint" || argument == "--since-checkpoint")
+                {
+                    if (saveCheckpoint != null || sinceCheckpoint != null)
+                    {
+                        error.WriteLine("Supply one checkpoint option once.");
+                        return 2;
+                    }
+                    if (argument == "--save-checkpoint") saveCheckpoint = args[index];
+                    else sinceCheckpoint = args[index];
+                }
+                else if (argument == "--previous-feature")
+                {
+                    if (previousFeature != null) { error.WriteLine("--previous-feature may be supplied only once."); return 2; }
+                    previousFeature = args[index];
+                }
+                else if (argument == "--handoff")
+                {
+                    if (phase != null || args[index] is not ("refine" or "plan" or "implement" or "review" or "retro"))
+                    {
+                        error.WriteLine("Supply --handoff once with refine, plan, implement, review, or retro.");
+                        return 2;
+                    }
+                    phase = args[index];
+                }
+                else if (argument == "--engine")
                 {
                     if (engineProvided) { error.WriteLine("--engine may be supplied only once."); return 2; }
                     engine = args[index].ToLowerInvariant();
                     if (engine is not ("speckit" or "openspec"))
                     {
-                        error.WriteLine($"Unknown workbench engine '{args[index]}'. Choose 'speckit' or 'openspec'.");
+                        error.WriteLine(briefRequested ? "Handoffs require the speckit engine." : $"Unknown workbench engine '{args[index]}'. Choose 'speckit' or 'openspec'.");
                         return 2;
                     }
                     engineProvided = true;
@@ -650,6 +688,16 @@ public static class Program
                     outputProvided = true;
                 }
             }
+            else if (argument == "--check-task-files")
+            {
+                if (checkTaskFiles) { error.WriteLine("--check-task-files may be supplied only once."); return 2; }
+                checkTaskFiles = true;
+            }
+            else if (argument == "--counts-only")
+            {
+                if (countsOnly) { error.WriteLine("--counts-only may be supplied only once."); return 2; }
+                countsOnly = true;
+            }
             else if (argument == "--overwrite")
             {
                 if (overwrite) { error.WriteLine("--overwrite may be supplied only once."); return 2; }
@@ -662,15 +710,50 @@ public static class Program
             }
             else
             {
-                error.WriteLine($"Unknown workbench argument '{argument}'. Use 'brownpants workbench --help' for usage.");
+                error.WriteLine(briefRequested ? "Unexpected handoff argument. Use brownpants workbench --help." : $"Unknown workbench argument '{argument}'. Use 'brownpants workbench --help' for usage.");
                 return 2;
             }
+        }
+
+        if ((saveCheckpoint != null && (phase != null || outputProvided || overwrite || engine != "speckit")) ||
+            (sinceCheckpoint != null && (phase == null || previousFeature != null)))
+        {
+            error.WriteLine("Save a checkpoint separately. Use --since-checkpoint with --handoff instead of --previous-feature.");
+            return 2;
+        }
+        if ((countsOnly || checkTaskFiles || previousFeature != null) && phase == null)
+        {
+            error.WriteLine("--counts-only, --check-task-files and --previous-feature require --handoff.");
+            return 2;
+        }
+        if (phase != null && (outputProvided || overwrite || engine != "speckit"))
+        {
+            error.WriteLine("--handoff requires Spec Kit and cannot be combined with --output or --overwrite.");
+            return 2;
         }
 
         try
         {
             var root = Path.GetFullPath(repository);
-            var data = SddWorkbenchAnalyzer.Analyze(root, feature, engine);
+            var data = SddWorkbenchAnalyzer.Analyze(root, feature, engine, saveCheckpoint == null ? phase : "review");
+            if (saveCheckpoint != null)
+            {
+                var path = SprintCheckpoint.Location(root, saveCheckpoint);
+                var content = SprintCheckpoint.Serialize(root, data);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                WriteWorkbenchAtomically(SprintCheckpoint.Location(root, saveCheckpoint), content, false);
+                output.WriteLine("Saved local checkpoint under TestResults/brownpants-checkpoints.");
+                return 0;
+            }
+            if (phase != null)
+            {
+                var previous = previousFeature == null ? null :
+                    SddWorkbenchAnalyzer.Analyze(root, previousFeature, engine, "review");
+                if (sinceCheckpoint != null) previous = SprintCheckpoint.Read(root, sinceCheckpoint, data);
+                var files = checkTaskFiles ? TaskFileCheck.Scan(root, data.Tasks) : null;
+                SprintHandoff.Write(data, phase, output, countsOnly, files, previous, sinceCheckpoint != null);
+                return 0;
+            }
             var destination = SddWorkbenchAnalyzer.ResolveOutputPath(root, outputPath);
             var protectedPaths = data.Artifacts.Select(artifact => artifact.Path)
                 .Append($"{data.FeaturePath}/acceptance-criteria.sha256")
@@ -693,7 +776,20 @@ public static class Program
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
         {
-            error.WriteLine($"Unable to create SDD workbench: {exception.Message}");
+            if (saveCheckpoint != null || sinceCheckpoint != null)
+                error.WriteLine("Checkpoint unavailable. Check the name, selected feature, input files and permissions. Saving requires a new name.");
+            else if (phase == null)
+                error.WriteLine($"Unable to create SDD workbench: {exception.Message}");
+            else
+                error.WriteLine(exception switch
+                {
+                    UnauthorizedAccessException => "Access denied. Check local repository permissions.",
+                    FileNotFoundException => "Missing specification. Check spec.md in the selected feature.",
+                    DirectoryNotFoundException => "Repository or feature directory missing. Check --feature locally.",
+                    ArgumentException => "Invalid path. Use a repository-relative feature directory.",
+                    InvalidDataException => "Invalid feature data. Check the active pointer, artifact encoding and size limits or supply --feature.",
+                    _ => "Cannot read feature data. Check local files and path restrictions."
+                });
             return 1;
         }
     }

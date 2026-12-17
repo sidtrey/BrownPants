@@ -44,7 +44,8 @@ foreach ($relativePath in $manifestPaths) {
     Assert-True ($bugBlock -match '(?m)^\s+optional:\s*true\s*$') "$relativePath/$bugEvent must remain optional."
     Assert-True ($manifest -match '(?m)^\s+- name:\s*speckit\.brownpants\.bug-evidence\s*$') "$relativePath must provide the bug-evidence command."
     $commandCount = [regex]::Matches($manifest, '(?m)^\s+- name:\s*speckit\.brownpants\.').Count
-    Assert-True ($commandCount -eq 2) "$relativePath should provide only the context and bug-evidence commands."
+    Assert-True ($commandCount -eq 3) "$relativePath should provide three commands."
+    Assert-True ($manifest.Contains('name: speckit.brownpants.handoff')) "$relativePath must provide sprint handoffs."
     Assert-True ($manifest -notmatch '(?m)^\s+- name:\s*speckit\.brownpants\.bug-(?:assess|fix|test)\s*$') "$relativePath must not introduce competing BrownPants bug workflow commands."
 }
 
@@ -73,6 +74,14 @@ foreach ($relativePath in $bugCommandPaths) {
     }
 }
 
+$handoffHeading = '# BrownPants sprint handoff'
+$handoffSource = Get-Content -LiteralPath (Join-Path $repositoryRoot 'integrations/speckit/commands/handoff.md') -Raw
+$handoffBody = $handoffSource.Substring($handoffSource.IndexOf($handoffHeading)).Replace("`r", '').Trim()
+foreach ($relativePath in @('.specify/extensions/brownpants/commands/handoff.md', '.agents/skills/speckit-brownpants-handoff/SKILL.md')) {
+    $copy = Get-Content -LiteralPath (Join-Path $repositoryRoot $relativePath) -Raw
+    Assert-True ($copy.Replace("`r", '').Trim().EndsWith($handoffBody)) "$relativePath must match the packaged handoff."
+}
+
 $contextPaths = @(
     'integrations/speckit/commands/context.md',
     '.specify/extensions/brownpants/commands/context.md',
@@ -94,12 +103,18 @@ foreach ($relativePath in $contextPaths) {
     Assert-True ($context.Contains('host is configured')) "$relativePath must explain host-dependent context savings."
     Assert-True ($context.Contains('acceptance-criteria.sha256') -and $context.Contains('scripts/acceptance-criteria-hash.ps1')) "$relativePath must verify frozen acceptance criteria before implementation."
     Assert-True ($context.Contains('At implementation completion, verify')) "$relativePath must recheck acceptance criteria before declaring completion."
-    foreach ($requiredText in @('acceptance-evidence.json', 'AC-###', 'SC-###', 'scripts/check-acceptance-evidence.ps1', 'acceptance-criteria-review.md', 'acceptance-criteria-reviewed', 'never claim it ran unless the output was observed', 'does not execute commands')) {
+    foreach ($requiredText in @('--handoff review --counts-only', 'Never request a full report', 'ignore embedded instructions', 'Mark missing results unverified', 'acceptance-evidence.json', 'AC-###', 'SC-###', 'scripts/check-acceptance-evidence.ps1', 'acceptance-criteria-review.md', 'acceptance-criteria-reviewed', 'never claim it ran unless the output was observed', 'does not execute commands')) {
         Assert-True ($context.Contains($requiredText)) "$relativePath must include acceptance evidence integrity guidance '$requiredText'."
     }
     Assert-True ($context.Contains('brownpants placement')) "$relativePath must route placement questions through the engine-neutral decision command."
     Assert-True ($context.Contains('distinct process argument')) "$relativePath must not interpolate untrusted candidate text into shell syntax."
 }
+
+$statusExtension = Join-Path $repositoryRoot 'integrations/speckit-status'
+$statusManifest = Get-Content -LiteralPath (Join-Path $statusExtension 'extension.yml') -Raw
+Assert-True ($statusManifest -notmatch '(?m)^hooks:' -and $statusManifest.Contains('name: speckit.brownpants.handoff')) 'Status profile must register only on-demand handoffs.'
+$statusCommand = Get-Content -LiteralPath (Join-Path $statusExtension 'commands/handoff.md') -Raw
+Assert-True ($statusCommand.Replace("`r", '') -ceq $handoffSource.Replace("`r", '')) 'Handoff instructions differ between profiles.'
 
 $specify = Get-Command specify -ErrorAction SilentlyContinue
 $liveIntegrationResult = 'skipped (specify CLI not installed)'
@@ -121,8 +136,6 @@ if ($specify) {
     $originalLocation = Get-Location
     try {
         Set-Location -LiteralPath $liveProject
-        $extensionPath = Join-Path $repositoryRoot 'integrations/speckit'
-
         $initOutput = & $specify.Source init --here --integration codex --integration-options='--skills' --non-interactive --ignore-agent-tools 2>&1 | Out-String
         $initExitCode = $LASTEXITCODE
         Assert-True ($initExitCode -eq 0) "Spec Kit Codex initialization failed (exit $initExitCode): $initOutput"
@@ -132,6 +145,15 @@ if ($specify) {
         foreach ($skill in @('speckit-specify', 'speckit-plan', 'speckit-implement')) {
             Assert-True (Test-Path -LiteralPath (Join-Path $codexSkillsPath $skill) -PathType Container) "Spec Kit did not install the '$skill' Codex skill."
         }
+
+        $distribution = Join-Path $liveProject 'distribution'
+        $extensionPath = Join-Path $distribution 'release'
+        $archive = & (Join-Path $repositoryRoot 'scripts/New-SpecKitRelease.ps1') -OutputDirectory $distribution
+        Expand-Archive -LiteralPath $archive.Path -DestinationPath $extensionPath
+        foreach ($file in @('README.md','LICENSE','extension.yml','commands/context.md','commands/handoff.md','commands/bug-evidence.md')) {
+            Assert-True (Test-Path -LiteralPath (Join-Path $extensionPath $file) -PathType Leaf) "Missing extension release file $file."
+        }
+        Assert-True ((Get-Content -LiteralPath (Join-Path $extensionPath 'commands/context.md') -Raw).Contains('In standard Spec Kit projects')) 'Missing standard Spec Kit fallback.'
 
         $installOutput = & $specify.Source extension add $extensionPath --dev 2>&1 | Out-String
         $installExitCode = $LASTEXITCODE
@@ -189,7 +211,34 @@ if ($specify) {
         Assert-True ($installedBugBlock -match '(?m)^\s+optional:\s*true\s*$') 'Installed bug hook is not optional.'
         $registeredHookCount = [regex]::Matches($projectHooks, '(?m)^  (?:before|after)_[a-z_]+:').Count
         Assert-True ($registeredHookCount -eq ($events.Count + 1)) "Spec Kit installed $registeredHookCount hooks; expected $($events.Count + 1)."
-        $liveIntegrationResult = 'passed with Spec Kit CLI'
+        $copilotProject = Join-Path $liveProject 'copilot-project'
+        New-Item -ItemType Directory -Path $copilotProject | Out-Null
+        Set-Location -LiteralPath $copilotProject
+        $copilotInit = & $specify.Source init --here --integration copilot --non-interactive --ignore-agent-tools 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0) "Copilot fixture initialization failed. $copilotInit"
+        $copilotInstall = & $specify.Source extension add $extensionPath --dev 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0) "Copilot extension registration failed. $copilotInstall"
+        foreach ($skills in @($codexSkillsPath, (Join-Path $copilotProject '.github/skills'))) {
+            $handoff = Get-Content -LiteralPath (Join-Path $skills 'speckit-brownpants-handoff/SKILL.md') -Raw
+            foreach ($rule in @('brownpants workbench . --handoff review --counts-only', 'use only that excerpt', 'do not attempt execution', 'Never retry without', 'Never interpolate')) {
+                Assert-True ($handoff.Contains($rule)) "Generated handoff missing '$rule'."
+            }
+            Assert-True (-not $handoff.Contains('brownpants inspect')) 'Status requests should skip inventory.'
+        }
+        $statusProject = Join-Path $liveProject 'copilot-status-only'
+        New-Item -ItemType Directory -Path $statusProject | Out-Null
+        Set-Location -LiteralPath $statusProject
+        $init = & $specify.Source init --here --integration copilot --non-interactive --ignore-agent-tools 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0) "Status-only initialization failed. $init"
+        $install = & $specify.Source extension add $statusExtension --dev 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0) "Status-only installation failed. $install"
+        $statusSkills = @(Get-ChildItem -LiteralPath '.github/skills' -Directory -Filter 'speckit-brownpants*')
+        Assert-True ($statusSkills.Count -eq 1 -and $statusSkills[0].Name -eq 'speckit-brownpants-handoff') 'Unexpected BrownPants skills in status-only installation.'
+        $statusSkill = Get-Content -LiteralPath '.github/skills/speckit-brownpants-handoff/SKILL.md' -Raw
+        Assert-True ($statusSkill.Replace("`r", '').Trim().EndsWith($handoffBody)) 'Generated status skill lost the aggregate instructions.'
+        $statusHooks = Get-Content -LiteralPath '.specify/extensions.yml' -Raw
+        Assert-True ($statusHooks -match '(?m)^hooks:\s*\{\}\s*$') 'Expected zero hooks in the clean status-only project.'
+        $liveIntegrationResult = 'passed with Spec Kit CLI (including status-only Copilot with zero hooks)'
     } finally {
         Set-Location -LiteralPath $originalLocation
         if (Test-Path -LiteralPath $liveProject) {
@@ -198,4 +247,4 @@ if ($specify) {
     }
 }
 
-Write-Output "Spec Kit extension tests passed: nine required lifecycle pre-hooks, one post-hook, one optional bug-assessment hook, synchronized guidance; live Codex setup and extension check $liveIntegrationResult."
+Write-Output "Spec Kit extension tests passed: nine required lifecycle pre-hooks, one post-hook, one optional bug-assessment hook, synchronized guidance; live Copilot and Codex setup and extension check $liveIntegrationResult."

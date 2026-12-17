@@ -10,7 +10,7 @@ public static partial class SddWorkbenchAnalyzer
     private const long MaximumTotalBytes = 8 * 1024 * 1024;
     private static readonly string[] ArtifactNames = { "spec.md", "plan.md", "tasks.md", "acceptance-evidence.json", "verification.md" };
 
-    public static SddWorkbenchData Analyze(string repositoryRoot, string? featurePath, string engine = "speckit")
+    public static SddWorkbenchData Analyze(string repositoryRoot, string? featurePath, string engine = "speckit", string? handoffPhase = null)
     {
         var root = Path.GetFullPath(repositoryRoot);
         if (!Directory.Exists(root))
@@ -32,6 +32,9 @@ public static partial class SddWorkbenchAnalyzer
         long totalBytes = 0;
         foreach (var name in ArtifactNames)
         {
+            // Handoffs never need verification notes. Only planning asks about plan presence.
+            if (handoffPhase != null && (name == "verification.md" || (name == "plan.md" && handoffPhase != "plan")))
+                continue;
             var relativePath = $"{relativeFeature}/{name}".Replace('\\', '/');
             var path = Path.Combine(featureDirectory, name);
             if (!File.Exists(path))
@@ -42,6 +45,11 @@ public static partial class SddWorkbenchAnalyzer
             }
 
             EnsureNoReparsePoints(root, path);
+            if (handoffPhase == "plan" && name == "plan.md")
+            {
+                contents[name] = string.Empty;
+                continue;
+            }
             var bytes = new FileInfo(path).Length;
             if (bytes > MaximumArtifactBytes)
                 throw new InvalidDataException($"Feature artifact '{relativePath}' exceeds the 2 MiB workbench limit.");
@@ -60,7 +68,7 @@ public static partial class SddWorkbenchAnalyzer
         }
 
         var spec = contents["spec.md"];
-        var stories = ParseStories(spec);
+        var stories = ParseStories(spec, includeDescriptions: handoffPhase == null);
         var criteria = ParseCriteria(spec);
         var tasks = contents.TryGetValue("tasks.md", out var taskText) ? ParseTasks(taskText, $"{relativeFeature}/tasks.md") : Array.Empty<SddWorkbenchTask>();
         var evidence = ParseEvidence(contents, relativeFeature);
@@ -274,6 +282,10 @@ public static partial class SddWorkbenchAnalyzer
 
     private static string ReadActiveFeature(string root)
     {
+        var selected = Environment.GetEnvironmentVariable("SPECIFY_FEATURE_DIRECTORY");
+        if (!string.IsNullOrEmpty(selected))
+            return NormalizeActiveFeature(root, selected);
+
         var pointerPath = Path.Combine(root, ".specify", "feature.json");
         EnsureNoReparsePoints(root, pointerPath);
         if (!File.Exists(pointerPath))
@@ -283,17 +295,30 @@ public static partial class SddWorkbenchAnalyzer
 
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllBytes(pointerPath), new JsonDocumentOptions { MaxDepth = 16 });
-            if (!document.RootElement.TryGetProperty("feature_directory", out var feature)
+            using var document = JsonDocument.Parse(File.ReadAllBytes(pointerPath), new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("feature_directory", out var feature)
                 || feature.ValueKind != JsonValueKind.String
                 || string.IsNullOrWhiteSpace(feature.GetString()))
                 throw new InvalidDataException("The active feature pointer has no feature_directory. Supply --feature <relative-feature-directory>.");
-            return NormalizeRelativePath(feature.GetString()!, "Active feature");
+            return NormalizeActiveFeature(root, feature.GetString()!);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             throw new InvalidDataException("The active Spec Kit feature pointer is invalid JSON. Supply --feature <relative-feature-directory>.", exception);
         }
+    }
+
+    private static string NormalizeActiveFeature(string root, string value)
+    {
+        // Spec Kit may persist an absolute directory. Convert it before any filesystem access.
+        var path = value.Replace('\\', '/');
+        if (path.StartsWith("//", StringComparison.Ordinal) ||
+            (!OperatingSystem.IsWindows() && path.Contains(':')) ||
+            (Path.IsPathRooted(path) && !Path.IsPathFullyQualified(path)))
+            throw new ArgumentException("Unsupported active feature path. Supply a repository-relative --feature.");
+        var full = ResolveInside(root, path, "Active feature");
+        return NormalizeRelativePath(Path.GetRelativePath(root, full), "Active feature");
     }
 
     private static string NormalizeRelativePath(string path, string description)
@@ -341,14 +366,54 @@ public static partial class SddWorkbenchAnalyzer
         return title.Success ? title.Groups["title"].Value.Trim() : Path.GetFileName(relativeFeature);
     }
 
-    private static SddWorkbenchStory[] ParseStories(string spec)
+    internal static int CountScenariosWithoutIds(string spec)
+    {
+        // Match template lines only. Keep scenarios without AC identifiers out of ledger joins.
+        var count = 0;
+        var fence = "";
+        var comment = false;
+        using var reader = new StringReader(spec);
+        while (reader.ReadLine() is { } line)
+        {
+            var text = line.TrimStart();
+            if (fence.Length > 0)
+            {
+                if (text.StartsWith(fence, StringComparison.Ordinal) && text.TrimEnd(fence[0], ' ', '\t').Length == 0)
+                    fence = "";
+                continue;
+            }
+            if (comment || text.StartsWith("<!--", StringComparison.Ordinal))
+            {
+                comment = !text.Contains("-->", StringComparison.Ordinal);
+                continue;
+            }
+            if (text.StartsWith("```", StringComparison.Ordinal) || text.StartsWith("~~~", StringComparison.Ordinal))
+            {
+                fence = new string(text[0], text.Length - text.TrimStart(text[0]).Length);
+                continue;
+            }
+            if (ScenarioLineRegex().IsMatch(text)) count++;
+        }
+        return count;
+    }
+
+    [GeneratedRegex(@"^\d+\.\s+\*\*Given\*\*\s+.+\*\*When\*\*\s+.+\*\*Then\*\*\s+.+", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ScenarioLineRegex();
+
+    [GeneratedRegex(@"^T\d{3,}\s+(?:\[P\]\s+)?\[(US\d+)\](?:\s|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex TaskStoryRegex();
+
+    internal static string? StoryTag(SddWorkbenchTask task) =>
+        TaskStoryRegex().Match(task.Text) is { Success: true } match ? match.Groups[1].Value : null;
+
+    private static SddWorkbenchStory[] ParseStories(string spec, bool includeDescriptions)
     {
         var matches = StoryHeadingRegex().Matches(spec);
         return matches.Select(match => new SddWorkbenchStory(
             $"US{match.Groups["id"].Value}",
             match.Groups["title"].Value.Trim(),
             match.Groups["priority"].Value,
-            FirstDescriptionLine(spec, match.Index + match.Length))).ToArray();
+            includeDescriptions ? FirstDescriptionLine(spec, match.Index + match.Length) : string.Empty)).ToArray();
     }
 
     private static string FirstDescriptionLine(string text, int start)
@@ -393,13 +458,17 @@ public static partial class SddWorkbenchAnalyzer
 
         try
         {
-            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 24 });
-            if (!document.RootElement.TryGetProperty("tasks", out var tasks) || tasks.ValueKind != JsonValueKind.Array)
+            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("tasks", out var tasks) || tasks.ValueKind != JsonValueKind.Array)
                 return (Array.Empty<SddWorkbenchEvidence>(), new[] { "Acceptance evidence has no tasks array." });
             var entries = new List<SddWorkbenchEvidence>();
             foreach (var task in tasks.EnumerateArray())
             {
-                if (task.ValueKind != JsonValueKind.Object) continue;
+                if (task.ValueKind != JsonValueKind.Object ||
+                    (task.TryGetProperty("criterionIds", out var ids) &&
+                     (ids.ValueKind != JsonValueKind.Array || ids.EnumerateArray().Any(id => id.ValueKind != JsonValueKind.String))))
+                    return ([], ["Acceptance evidence contains an invalid task or criterion list. Check the original document."]);
                 entries.Add(new SddWorkbenchEvidence(
                     GetString(task, "taskId") ?? "Unknown task",
                     GetString(task, "result") ?? "unrecorded",
@@ -408,7 +477,7 @@ public static partial class SddWorkbenchAnalyzer
             }
             return (entries.ToArray(), Array.Empty<string>());
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (Array.Empty<SddWorkbenchEvidence>(), new[] { "Acceptance evidence JSON could not be parsed; original content is available below." });
         }

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    { "taskId": "T001", "criterionIds": ["AC-001"], "result": "passed", "verificationCommand": "synthetic-check receipt", "evidencePaths": ["synthetic/receipt.txt"] },
+    { "taskId": "T002", "criterionIds": ["AC-002"], "result": "failed", "verificationCommand": "dotnet run --project examples/sprint-review/CheckoutFixture.csproj --no-build -- legacy", "evidencePaths": ["examples/sprint-review/tests/RetryPaymentCheck.cs"] },
+    { "taskId": "T003", "criterionIds": ["AC-003"], "result": "planned", "verificationCommand": "synthetic-check recovery", "evidencePaths": [] }
+  ]
+}

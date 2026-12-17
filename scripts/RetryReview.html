@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Payment retries · BrownPants sprint review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ed;color:#142f34;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:28px 24px 60px}header,article>div,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bfcac7;padding-bottom:17px}header strong{font-size:21px;letter-spacing:-.6px}
+small,.tag{font:700 12px/1.5 ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase}
+.tag{margin:34px 0 8px;color:#27655e}h1{margin:0;font-size:clamp(32px,5vw,58px);line-height:1.07;letter-spacing:-.045em}p{margin:12px 0 20px}
+section{display:grid;grid-template-columns:1fr 1fr;gap:18px}article{background:white;border:1px solid #cbd5d0;border-top:5px solid var(--accent);border-radius:12px;padding:20px 24px}
+.failed{--accent:#a63626;--tint:#ffebe4}.passed{--accent:#056556;--tint:#ddf5eb}
+article b{background:var(--tint);color:var(--accent);padding:4px 12px;border-radius:24px;text-transform:capitalize}
+article strong{font-size:56px;line-height:1;color:var(--accent);letter-spacing:-3px;margin-right:10px}
+article p{margin:20px 0 8px}article a{color:var(--accent)}a{font-weight:650;color:#095b57;text-underline-offset:4px}
+aside{background:#153b40;color:#fff;padding:18px 24px;border-radius:12px;margin:18px 0}aside strong{color:#a6e6cc}
+nav{justify-content:flex-start;gap:12px 24px}h2{margin:30px 0 10px;letter-spacing:-.6px}details{border-top:1px solid #bfcac7}summary{cursor:pointer;padding:14px 0;font-weight:650}
+summary span{color:#456267;font-weight:400;margin-left:12px}pre,code{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 ui-monospace,monospace}
+pre{background:white;border-radius:10px;padding:16px;margin:0 0 16px}footer{margin-top:26px;color:#456267}
+@media(max-width:680px){section{grid-template-columns:1fr}main{padding:18px 16px}article{padding:16px}summary span{display:block;margin:3px 0}}
+</style></head><body><main>
+<header><strong>BrownPants</strong><small>Spec Kit &nbsp; / &nbsp; Synthetic checkout</small></header>
+<div class="tag">AC-002 &nbsp; / &nbsp; T002 &nbsp; / &nbsp; Payment migration</div>
+<h1>One order. Two attempts.</h1>
+<p>The provider accepts a payment, but the first response times out. Can the customer retry without paying twice?</p>
+<section aria-label="Observed retry checks">
+<article class="{{legacyStatus}}"><div><small>01 / Legacy adapter</small><b>{{legacyStatus}}</b></div>
+<p><strong>{{legacyCount}}</strong> {{legacyUnit}}</p>Changes the payment key on retry.
+<p><a href="legacy.html">Review legacy evidence →</a></p></article>
+<article class="{{candidateStatus}}"><div><small>02 / Candidate adapter</small><b>{{candidateStatus}}</b></div>
+<p><strong>{{candidateCount}}</strong> {{candidateUnit}}</p>Reuses the original payment key.
+<p><a href="candidate.html">Review candidate evidence →</a></p></article>
+</section>
+<aside><strong>QA handoff</strong> &nbsp; Only the retry check ran. Receipt creation and cart recovery still need verification.</aside>
+<nav aria-label="Local reports"><a href="changes.txt">Compare recorded results</a><a href="legacy/handoff.txt">Legacy counts</a><a href="candidate/handoff.txt">Candidate counts</a></nav>
+<h2>Follow the sprint</h2>
+<p>Open a phase to see the CLI handoff for the candidate. These summaries use the same snapshot.</p>
+{{phases}}
+<details><summary>Reproduction evidence</summary>
+<p>The in-memory provider deduplicates charges by key. Confirm that assumption with the real provider before applying this change.</p>
+<pre>{{observations}}</pre>
+<small>Assembly SHA-256</small><p><code>{{digest}}</code></p></details>
+<footer>Local demonstration · No real payment requests · Review counts before sharing them with Copilot.</footer>
+</main></body></html>

@@ -17,6 +17,8 @@ public static class RepositoryScanner
         ".angular", ".svelte-kit", ".vite", ".turbo", ".vercel", ".validation"
     };
 
+    internal static bool IsIgnoredDirectoryName(string name) => IgnoredDirectories.Contains(name);
+
     private static readonly string[] KnownMarkers =
     {
         "*.sln", "*.slnx", "*.slnf", "*.code-workspace", "global.json", "Directory.Build.props", "*.csproj", "*.vbproj", "*.vcxproj", "*.vcproj",

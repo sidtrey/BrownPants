@@ -1,0 +1,3 @@
+- [X] T001 Preserve the receipt contract.
+- [X] T002 [US1] Check payment retries in `examples/sprint-review/src/PaymentAdapter.cs` with `examples/sprint-review/tests/RetryPaymentCheck.cs`.
+- [ ] T003 Test cart recovery after a timeout.
